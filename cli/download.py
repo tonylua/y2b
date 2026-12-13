@@ -15,21 +15,9 @@ from utils.db import VideoDB
 from utils.constants import VideoStatus
 
 
-def main():
-    parser = argparse.ArgumentParser(description='下载 YouTube 视频')
-    parser.add_argument('url', help='YouTube 视频 URL')
-    args = parser.parse_args()
-
-    # 与 src/index.py 一致：追新 yt-dlp 以躲避 YouTube bot 检测。
-    # upgrade_yt_dlp 自带每日节流（.yt-dlp-last-check），不会每次都跑网络。
-    try:
-        from upgrade_yt_dlp import main as upgrade_yt_dlp_main
-        print("正在检查 yt-dlp 版本...")
-        upgrade_yt_dlp_main()
-    except Exception as e:
-        print(f"yt-dlp 升级检查失败: {e}")
-
-    url = clean_reship_url(args.url)
+def download_one(url):
+    """下载单个视频并写入数据库，成功返回 video_id，失败返回 None。"""
+    url = clean_reship_url(url)
     resolution = '1080'
     user = 'cli'
 
@@ -88,7 +76,7 @@ def main():
             os.rename(temp_save_path, final_save_path)
         else:
             print(f"错误: 临时文件不存在 {temp_save_path}")
-            return
+            return None
 
     db = VideoDB()
     existing = db.query_video_by_origin_id(user, orig_id)
@@ -109,6 +97,69 @@ def main():
 
     print(f"\n完成! video_id={video_id}")
     print(f"文件: {final_save_path}")
+    return video_id
+
+
+def read_url_file(path):
+    urls = []
+    with open(path, 'r', encoding='utf-8-sig') as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith('#'):
+                urls.append(line)
+    return urls
+
+
+def main():
+    parser = argparse.ArgumentParser(description='下载 YouTube 视频（支持批量）')
+    parser.add_argument('urls', nargs='*', help='一个或多个 YouTube 视频 URL')
+    parser.add_argument('-f', '--file', help='URL 列表文件，每行一个，空行和 # 开头的行会被忽略')
+    args = parser.parse_args()
+
+    urls = list(args.urls)
+    if args.file:
+        try:
+            urls.extend(read_url_file(args.file))
+        except OSError as e:
+            parser.error(f"无法读取文件 {args.file}: {e}")
+
+    # 去重并保持顺序
+    urls = list(dict.fromkeys(urls))
+    if not urls:
+        parser.error("请提供至少一个 URL，或用 -f 指定 URL 列表文件")
+
+    # 与 src/index.py 一致：追新 yt-dlp 以躲避 YouTube bot 检测。
+    # upgrade_yt_dlp 自带每日节流（.yt-dlp-last-check），不会每次都跑网络。
+    try:
+        from upgrade_yt_dlp import main as upgrade_yt_dlp_main
+        print("正在检查 yt-dlp 版本...")
+        upgrade_yt_dlp_main()
+    except Exception as e:
+        print(f"yt-dlp 升级检查失败: {e}")
+
+    total = len(urls)
+    results = []
+    for i, url in enumerate(urls, 1):
+        print(f"\n===== [{i}/{total}] {url} =====")
+        try:
+            video_id = download_one(url)
+        except KeyboardInterrupt:
+            print("\n已中断")
+            break
+        except Exception as e:
+            print(f"\n下载失败: {e}")
+            video_id = None
+        results.append((url, video_id))
+
+    if total > 1:
+        failed = [url for url, vid in results if vid is None]
+        print(f"\n批量完成: 成功 {len(results) - len(failed)}，失败 {len(failed)}，共 {total}")
+        for url in failed:
+            print(f"  失败: {url}")
+        if failed or len(results) < total:
+            sys.exit(1)
+    elif results and results[0][1] is None:
+        sys.exit(1)
 
 
 if __name__ == '__main__':
