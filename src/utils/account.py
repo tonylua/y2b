@@ -85,7 +85,7 @@ def base_ydl_opts():
 ║ 1. 在 Microsoft Edge 中打开 youtube.com 并登录                 ║
 ║ 2. 安装扩展: Get cookies.txt LOCALLY                           ║
 ║    https://chrome.google.com/webstore/detail/get-cookiestxt/   ║
-║    bgaddhkoddajcdgocldbbfleckgcbcid                            ║
+║    cclelndahbckbenkjhflpdbgdldlbecc                            ║
 ║ 3. 点击扩展图标 → 导出 cookies                                 ║
 ║ 4. 保存为: {cookie_file}            ║
 ║                                                                ║
@@ -96,6 +96,15 @@ def base_ydl_opts():
     return opts
 
 
+COOKIE_EXPIRED_HINT = """
+YouTube 要求验证（Sign in to confirm you're not a bot），config/youtube_cookies.txt 可能已过期。
+更新步骤（不用关浏览器）：
+  1. Edge 打开 youtube.com，确认已登录
+  2. 点 Get cookies.txt LOCALLY 扩展图标，导出
+  3. 用导出的文件覆盖 config/youtube_cookies.txt，然后重试
+""".strip()
+
+
 def get_youtube_info(video_url):
     """
     从YouTube视频URL中提取信息，包括视频链接、ID和标题（清理多余空格后）。
@@ -104,7 +113,12 @@ def get_youtube_info(video_url):
     :return: 包含视频信息的字典，键为'url', 'id', 'title'
     """
     with YoutubeDL(base_ydl_opts()) as ydl:
-        info_dict = ydl.extract_info(video_url, download=False)
+        try:
+            info_dict = ydl.extract_info(video_url, download=False)
+        except Exception as e:
+            if 'not a bot' in str(e):
+                print(COOKIE_EXPIRED_HINT)
+            raise
         url = info_dict.get("url", None)
         video_id = info_dict.get("id", None)
         title = info_dict.get('title', None)
