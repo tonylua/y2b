@@ -6,8 +6,9 @@
 输出：{"status": "ok"|"fail", "platform", "title", "description", "subtitle", "error"}
 - YouTube：标题/简介走 yt-dlp（base_ydl_opts），字幕复用 utils.subtitle._download_track
   （YouTubeTranscriptApi → yt-dlp → youtube-dl）。
-- B站：bilibili_api 取标题/简介；字幕需要有效 cookie（config/_bili_cookie.json），
-  无字幕或 cookie 失效时 subtitle 为空，不算失败。
+- B站：bilibili_api 取标题/简介；字幕走匿名弹幕视图接口 /x/v2/dm/view
+  （不依赖登录 cookie，有 AI/CC 字幕轨道才能取到正文），无字幕或校验失败时
+  subtitle 为空，不算失败。
 过程日志一律打到 stderr，stdout 只留最后一行 JSON。
 """
 
@@ -24,6 +25,33 @@ from common import setup_path  # noqa: E402
 setup_path()
 
 _SUB_LANGS = ["zh-Hans", "zh-CN", "zh", "zh-Hant", "en", "en-US", "en-GB"]
+_BILI_LANGS = ["zh-Hans", "zh-CN", "zh", "ai-zh", "zh-Hant", "en", "en-US", "en-GB"]
+_BILI_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+    "Referer": "https://www.bilibili.com/",
+}
+
+
+def _bili_track_rank(track: dict) -> int:
+    lan = str(track.get("lan") or "").lower()
+    for i, lang in enumerate(_BILI_LANGS):
+        if lan == lang.lower():
+            return i
+    return len(_BILI_LANGS) + (0 if "zh" in lan else 1)
+
+
+def _bili_track_belongs(url: str, aid, cid) -> bool:
+    """AI 字幕 URL 的 prod 对象名内嵌 <aid><cid><hex 摘要>，校验归属防拿错视频。"""
+    path = url.split("?", 1)[0].split("#", 1)[0]
+    marker = "/bfs/ai_subtitle/prod/"
+    if marker not in path:
+        return True  # 普通 CC 字幕文件（/bfs/subtitle/ 等），没有 prod 归属可校验
+    body = path.split(marker, 1)[1].split("/", 1)[0]
+    expected = f"{aid}{cid}"
+    if not body.startswith(expected):
+        return False
+    digest = body[len(expected):]
+    return len(digest) in (16, 32, 40, 64, 128) and all(c in "0123456789abcdefABCDEF" for c in digest)
 
 
 def _youtube_id(url: str) -> str:
@@ -92,13 +120,22 @@ def _bilibili(url: str) -> dict:
     out = {"platform": "bilibili", "title": info.get("title") or "",
            "description": info.get("desc") or "", "subtitle": ""}
     try:
-        sub = sync(v.get_subtitle(cid=info["pages"][0]["cid"]))
-        tracks = sub.get("subtitles") or []
+        aid = info.get("aid")
+        cid = info["pages"][0]["cid"]
+        dm = httpx.get("https://api.bilibili.com/x/v2/dm/view",
+                       params={"aid": aid, "oid": cid, "type": 1},
+                       headers=_BILI_HEADERS, timeout=20).json()
+        if dm.get("code") != 0:
+            raise RuntimeError(f"dm/view code={dm.get('code')} message={dm.get('message')}")
+        tracks = (((dm.get("data") or {}).get("subtitle") or {}).get("subtitles") or [])
+        tracks = [t for t in tracks
+                  if t.get("subtitle_url") and _bili_track_belongs(t["subtitle_url"], aid, cid)]
         if tracks:
+            tracks.sort(key=_bili_track_rank)
             sub_url = tracks[0]["subtitle_url"]
             sub_url = "https:" + sub_url if sub_url.startswith("//") else sub_url
-            body = httpx.get(sub_url, timeout=20).json().get("body", [])
-            out["subtitle"] = "\n".join(x.get("content", "") for x in body)
+            body = httpx.get(sub_url, timeout=20, headers=_BILI_HEADERS).json().get("body", [])
+            out["subtitle"] = "\n".join(x.get("content", "") for x in body).strip()
     except Exception as e:  # 字幕拿不到不算失败：标题和简介仍有用
         print(f"[refs] B站字幕获取失败: {e}", file=sys.stderr)
     return out
