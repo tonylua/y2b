@@ -31,29 +31,67 @@ def base_ydl_opts():
 
     - js_runtimes: 指定 JS 运行时。新版 yt-dlp 提取 YouTube 需要 JS 运行时来解
       challenge，缺失时会退化到弱客户端并误报 "This video is not available"。
-      保留 deno 作默认，追加复用系统已有的 node。
+      保留 node 作默认运行时。
     - remote_components: 启用 ejs 远程 solver 脚本（从 GitHub 拉取并缓存），
       配合运行时求解 n-challenge，否则部分格式缺失。
+    - proxy: SOCKS5 代理连接 YouTube
     - cookiefile: 使用 YouTube cookies 绕过 bot 检测
     """
     import os
 
     opts = {
         'js_runtimes': {
-            'deno': {'path': None},
-            'node': {'path': None}
+            'node': {'path': None},
         },
         'remote_components': ['ejs:github'],
         # 并发下载 DASH 分片，绕开单连接限速提速；8 为稳妥值，过高可能触发更激进限速
         'concurrent_fragment_downloads': 8,
+        # SOCKS5 代理（v2rayN 默认 10808）
+        'proxy': 'socks5://127.0.0.1:10808',
     }
 
     # 使用 YouTube cookies 文件（如果存在且不为空）
     cookie_file = join_root_path('config/youtube_cookies.txt')
     if os.path.exists(cookie_file):
-        # 检查文件大小，只有真实 cookies 才使用
-        if os.path.getsize(cookie_file) > 500:  # 真实 cookies 文件通常 > 1KB
+        file_size = os.path.getsize(cookie_file)
+        if file_size > 500:  # 真实 cookies 文件通常 > 1KB
             opts['cookiefile'] = cookie_file
+        else:
+            # 文件太小，提示用户导出新的 cookies
+            print(f"""
+╔════════════════════════════════════════════════════════════════╗
+║ WARNING: YouTube Cookie 文件无效或缺失                          ║
+║ 文件大小: {file_size} 字节 (需要 > 500 字节)                        ║
+║                                                                ║
+║ 如何导出真实 Cookie:                                            ║
+║ 1. 在 Microsoft Edge 中打开 youtube.com 并登录                 ║
+║ 2. 安装扩展: Get cookies.txt LOCALLY                           ║
+║    https://chrome.google.com/webstore/detail/get-cookiestxt/   ║
+║    cclelndahbckbenkjhflpdbgdldlbecc                            ║
+║ 3. 点击扩展图标 → 导出 cookies                                 ║
+║ 4. 保存为: {cookie_file}            ║
+║                                                                ║
+║ 某些视频需要有效的 Cookie 才能下载（通过 bot 检查）              ║
+╚════════════════════════════════════════════════════════════════╝
+""".strip())
+    else:
+        # 文件不存在
+        print(f"""
+╔════════════════════════════════════════════════════════════════╗
+║ WARNING: YouTube Cookie 文件不存在                             ║
+║ 路径: {cookie_file}                   ║
+║                                                                ║
+║ 如何导出 Cookie:                                               ║
+║ 1. 在 Microsoft Edge 中打开 youtube.com 并登录                 ║
+║ 2. 安装扩展: Get cookies.txt LOCALLY                           ║
+║    https://chrome.google.com/webstore/detail/get-cookiestxt/   ║
+║    bgaddhkoddajcdgocldbbfleckgcbcid                            ║
+║ 3. 点击扩展图标 → 导出 cookies                                 ║
+║ 4. 保存为: {cookie_file}            ║
+║                                                                ║
+║ 某些视频需要有效的 Cookie 才能下载（通过 bot 检查）              ║
+╚════════════════════════════════════════════════════════════════╝
+""".strip())
 
     return opts
 
