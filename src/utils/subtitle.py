@@ -141,7 +141,11 @@ def _is_interactive() -> bool:
         return False
 
 
-def _confirm_new_terms(new_terms: Dict[str, str], video_id: str = None) -> Dict[str, str]:
+def _confirm_new_terms(
+    new_terms: Dict[str, str],
+    video_id: str = None,
+    progress_callback: Optional[Callable[[int, str], None]] = None,
+) -> Dict[str, str]:
     """
     确认新术语，返回接受的术语。
 
@@ -157,7 +161,13 @@ def _confirm_new_terms(new_terms: Dict[str, str], video_id: str = None) -> Dict[
         from .term_manager import get_term_manager
         term_manager = get_term_manager()
         print(f"检测到 {len(new_terms)} 个新术语，等待网页确认...")
-        return term_manager.set_pending_terms(video_id, new_terms)
+        if progress_callback:
+            # 前端 download.html 依据 message 中的“等待网页确认”拉起术语确认弹窗
+            progress_callback(29, f'检测到 {len(new_terms)} 个新术语，等待网页确认...')
+        accepted = term_manager.set_pending_terms(video_id, new_terms)
+        if progress_callback:
+            progress_callback(29, '术语确认完成，继续翻译字幕...')
+        return accepted
 
     # 非交互环境：自动接受，避免在 Web 后台线程阻塞等待 stdin
     if not _is_interactive():
@@ -955,7 +965,8 @@ def translate_and_merge(
             new_terms = _extract_terms_llm(subtitle_text, glossary, llm_client)
 
             if new_terms:
-                accepted = _confirm_new_terms(new_terms, video_id=video_id)
+                accepted = _confirm_new_terms(
+                    new_terms, video_id=video_id, progress_callback=update_progress)
                 if accepted:
                     glossary.update(accepted)
                     _save_glossary(glossary)
