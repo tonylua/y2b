@@ -14,5 +14,6 @@ dependencies = [
     "yt-dlp==2026.12.12",
     "httpx==0.28.1",
     "srt==3.5.3",
-    "openai>=1.0.0"
+    "openai>=1.0.0",
+    "playwright>=1.66.1"
 ]

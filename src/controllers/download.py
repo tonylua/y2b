@@ -8,7 +8,7 @@ from flask import request, redirect, url_for, render_template, flash, jsonify
 from yt_dlp import YoutubeDL
 from forms.download import YouTubeDownloadForm
 from utils.stringUtil import clean_reship_url
-from utils.account import AccountUtil, get_youtube_info, base_ydl_opts
+from utils.account import AccountUtil, get_youtube_info, base_ydl_opts, ensure_youtube_cookies, is_bot_check_error
 from utils.constants import Route, VideoStatus, DownloadStage
 from utils.sys import join_root_path, clean_temp_files
 from utils.db import VideoDB
@@ -61,7 +61,15 @@ async def run_yt_dlp(session, url, video_id, ydl_opts, final_save_path, temp_sav
         with YoutubeDL(local_opts) as ydl:
             print("开始下载...", video_id)
             try:
-                ydl.download([url])
+                try:
+                    ydl.download([url])
+                except Exception as dl_err:
+                    if is_bot_check_error(dl_err) and ensure_youtube_cookies(force=True):
+                        print('YouTube 触发 bot 检查，已刷新 cookie，重试下载...')
+                        with YoutubeDL(local_opts) as ydl_retry:
+                            ydl_retry.download([url])
+                    else:
+                        raise
 
                 if os.path.exists(temp_save_path):
                     os.rename(temp_save_path, final_save_path)

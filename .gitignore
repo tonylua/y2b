@@ -2,6 +2,10 @@ static/video
 db/*.db
 __pycache__
 config/_*.json
+config/youtube_cookies.txt
+config/.youtube_browser_profile/
+config/.youtube_cookie_sync
+config/.youtube_cookie_sync.lock
 *venv/
 .session.vim
 .yt-dlp-last-check

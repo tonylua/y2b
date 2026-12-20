@@ -1,4 +1,9 @@
+import os
 import re
+import sys
+import time
+import threading
+import subprocess
 import requests
 import json
 from json import JSONDecodeError
@@ -7,6 +12,79 @@ from yt_dlp import YoutubeDL
 from .stringUtil import cleaned_text
 from .sys import join_root_path
 from ._exception import CookieException, ExceptionEnum
+
+YOUTUBE_PROXY = 'socks5://127.0.0.1:10808'
+_COOKIE_SYNC_STATE = join_root_path('config/.youtube_cookie_sync')
+_COOKIE_SYNC_SCRIPT = join_root_path('sync_youtube_cookies.py')
+_COOKIE_SYNC_INTERVAL = int(os.environ.get('Y2B_COOKIE_SYNC_INTERVAL', '600'))
+_cookie_sync_lock = threading.Lock()
+
+
+def is_bot_check_error(error) -> bool:
+    """判断 yt-dlp 报错是否属于 YouTube bot 检查 / cookie 失效。"""
+    text = str(error).lower()
+    return any(k in text for k in (
+        'not a bot', 'sign in to confirm', 'confirm you', 'cookies are no longer valid',
+        'login required', 'sign in to confirm you',
+    ))
+
+
+def ensure_youtube_cookies(force: bool = False, timeout: int = 90) -> bool:
+    """按需用持久化浏览器 profile 刷新 config/youtube_cookies.txt。
+
+    - 默认按 Y2B_COOKIE_SYNC_INTERVAL 秒节流，避免频繁启动浏览器
+    - 设置环境变量 Y2B_COOKIE_AUTO_SYNC=0 可关闭自动同步
+    - 返回 True 表示本次实际执行了同步且成功
+    """
+    if os.environ.get('Y2B_COOKIE_AUTO_SYNC', '1') == '0':
+        return False
+    if os.environ.get('Y2B_COOKIE_SYNC_IN_PROGRESS'):
+        return False
+    if not os.path.exists(_COOKIE_SYNC_SCRIPT):
+        return False
+
+    with _cookie_sync_lock:
+        now = time.time()
+        if not force and os.path.exists(_COOKIE_SYNC_STATE):
+            try:
+                with open(_COOKIE_SYNC_STATE, 'r', encoding='utf-8') as f:
+                    last = float(f.read().strip() or 0)
+                if now - last < _COOKIE_SYNC_INTERVAL:
+                    return False
+            except Exception:
+                pass
+
+        env = dict(os.environ)
+        env['Y2B_COOKIE_SYNC_IN_PROGRESS'] = '1'
+        env['PYTHONIOENCODING'] = 'utf-8'
+        try:
+            result = subprocess.run(
+                [sys.executable, _COOKIE_SYNC_SCRIPT],
+                capture_output=True, text=True, timeout=timeout,
+                env=env, encoding='utf-8', errors='replace'
+            )
+            ok = result.returncode == 0
+            output = (result.stdout or '').strip()
+            if ok:
+                print(f"[cookie] {output.splitlines()[-1] if output else 'YouTube cookies 已自动更新'}")
+            else:
+                detail = (output or result.stderr or '').strip()
+                if detail:
+                    print(f"[cookie] 自动同步失败: {detail.splitlines()[-1]}")
+        except subprocess.TimeoutExpired:
+            ok = False
+            print(f'[cookie] 自动同步超时（{timeout}s）')
+        except Exception as e:
+            ok = False
+            print(f'[cookie] 自动同步出错: {e}')
+
+        # 无论成功失败都记录时间，避免失败时每次调用都卡在同步上
+        try:
+            with open(_COOKIE_SYNC_STATE, 'w', encoding='utf-8') as f:
+                f.write(str(time.time()))
+        except Exception:
+            pass
+        return ok
 
 def load_app_accounts() -> List[Dict[str, Any]]:
     """
@@ -37,7 +115,11 @@ def base_ydl_opts():
     - proxy: SOCKS5 代理连接 YouTube
     - cookiefile: 使用 YouTube cookies 绕过 bot 检测
     """
-    import os
+    # 先按需自动刷新 YouTube cookies（节流，失败不阻塞）
+    try:
+        ensure_youtube_cookies()
+    except Exception as e:
+        print(f'[cookie] 自动同步检查失败: {e}')
 
     opts = {
         'js_runtimes': {
@@ -47,7 +129,7 @@ def base_ydl_opts():
         # 并发下载 DASH 分片，绕开单连接限速提速；8 为稳妥值，过高可能触发更激进限速
         'concurrent_fragment_downloads': 8,
         # SOCKS5 代理（v2rayN 默认 10808）
-        'proxy': 'socks5://127.0.0.1:10808',
+        'proxy': YOUTUBE_PROXY,
     }
 
     # 使用 YouTube cookies 文件（如果存在且不为空）
@@ -98,7 +180,10 @@ def base_ydl_opts():
 
 COOKIE_EXPIRED_HINT = """
 YouTube 要求验证（Sign in to confirm you're not a bot），config/youtube_cookies.txt 可能已过期。
-更新步骤（不用关浏览器）：
+自动更新（推荐）：
+  python sync_youtube_cookies.py            # 自动用持久化浏览器 profile 刷新
+  python sync_youtube_cookies.py --login    # 首次登录（只需一次）
+手动更新（备用）：
   1. Edge 打开 youtube.com，确认已登录
   2. 点 Get cookies.txt LOCALLY 扩展图标，导出
   3. 用导出的文件覆盖 config/youtube_cookies.txt，然后重试
@@ -112,23 +197,30 @@ def get_youtube_info(video_url):
     :param video_url: YouTube视频的URL
     :return: 包含视频信息的字典，键为'url', 'id', 'title'
     """
-    with YoutubeDL(base_ydl_opts()) as ydl:
-        try:
-            info_dict = ydl.extract_info(video_url, download=False)
-        except Exception as e:
-            if 'not a bot' in str(e):
-                print(COOKIE_EXPIRED_HINT)
-            raise
-        url = info_dict.get("url", None)
-        video_id = info_dict.get("id", None)
-        title = info_dict.get('title', None)
-        file_size = info_dict.get('filesize_approx', 0)
-        return {
-            "url": url, 
-            "id": video_id, 
-            "title": cleaned_text(title),
-            "file_size": file_size
-        }
+    info_dict = None
+    for attempt in range(2):
+        with YoutubeDL(base_ydl_opts()) as ydl:
+            try:
+                info_dict = ydl.extract_info(video_url, download=False)
+                break
+            except Exception as e:
+                if attempt == 0 and is_bot_check_error(e):
+                    print('YouTube 触发 bot 检查，尝试自动刷新 cookie 后重试...')
+                    if ensure_youtube_cookies(force=True):
+                        continue
+                if 'not a bot' in str(e) or is_bot_check_error(e):
+                    print(COOKIE_EXPIRED_HINT)
+                raise
+    url = info_dict.get("url", None)
+    video_id = info_dict.get("id", None)
+    title = info_dict.get('title', None)
+    file_size = info_dict.get('filesize_approx', 0)
+    return {
+        "url": url, 
+        "id": video_id, 
+        "title": cleaned_text(title),
+        "file_size": file_size
+    }
 
 
 def check_bili_edit_info(bvid: str):

@@ -9,7 +9,7 @@ from common import setup_path, get_project_root, cli_progress, cli_progress_done
 
 setup_path()
 
-from utils.account import get_youtube_info, base_ydl_opts
+from utils.account import get_youtube_info, base_ydl_opts, ensure_youtube_cookies, is_bot_check_error
 from utils.stringUtil import sanitize_title, sanitize_filename, clean_reship_url
 from utils.sys import ensure_yt_dlp_updated
 from utils.db import VideoDB
@@ -71,7 +71,15 @@ def download_one(url):
 
         print("开始下载...")
         with YoutubeDL(opts) as ydl:
-            ydl.download([url])
+            try:
+                ydl.download([url])
+            except Exception as dl_err:
+                if is_bot_check_error(dl_err) and ensure_youtube_cookies(force=True):
+                    print('YouTube 触发 bot 检查，已刷新 cookie，重试下载...')
+                    with YoutubeDL(opts) as ydl_retry:
+                        ydl_retry.download([url])
+                else:
+                    raise
 
         if os.path.exists(temp_save_path):
             os.rename(temp_save_path, final_save_path)

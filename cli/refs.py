@@ -180,13 +180,18 @@ def _youtube(url: str) -> dict:
     out = {"platform": "youtube", "title": "", "description": "", "subtitle": ""}
     errors = []
     try:
-        opts = {
-            **base_ydl_opts(),
-            "quiet": True,
-            "no_warnings": True,
-            "skip_download": True,
-            "ignore_no_formats_error": True,
-        }
+        from utils.account import ensure_youtube_cookies, is_bot_check_error
+
+        def _build_opts():
+            return {
+                **base_ydl_opts(),
+                "quiet": True,
+                "no_warnings": True,
+                "skip_download": True,
+                "ignore_no_formats_error": True,
+            }
+
+        opts = _build_opts()
         _log(
             "INFO", "youtube_opts",
             url=url,
@@ -194,8 +199,16 @@ def _youtube(url: str) -> dict:
             cookie=_cookie_diagnostics(opts.get("cookiefile")),
             yt_dlp_version=_package_version("yt-dlp"),
         )
-        with YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=False)
+        try:
+            with YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=False)
+        except Exception as info_err:
+            if is_bot_check_error(info_err) and ensure_youtube_cookies(force=True):
+                _log("INFO", "youtube_info_retry_after_cookie_sync", url=url)
+                with YoutubeDL(_build_opts()) as ydl:
+                    info = ydl.extract_info(url, download=False)
+            else:
+                raise
         out["title"] = info.get("title") or ""
         out["description"] = info.get("description") or ""
         _log("INFO", "youtube_info_ok", title_len=len(out["title"]), description_len=len(out["description"]))
