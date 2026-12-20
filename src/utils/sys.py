@@ -14,6 +14,16 @@ def join_root_path(*paths):
     return os.path.abspath(os.path.join(root_dir, *paths))
 
 
+def ensure_yt_dlp_updated():
+    """入口启动时调用：按每日节流检查并升级 yt-dlp，失败只打印不阻塞主流程。"""
+    try:
+        from upgrade_yt_dlp import main as upgrade_yt_dlp_main
+        print("正在检查 yt-dlp 版本...")
+        upgrade_yt_dlp_main()
+    except Exception as e:
+        print(f"yt-dlp 升级检查失败: {e}")
+
+
 def rename_completed_file(file_path, replaced_str=''):
     if '.tmp' in file_path:
         base_name, ext_with_tmp = file_path.rsplit('.tmp', 1)

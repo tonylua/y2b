@@ -11,6 +11,7 @@ setup_path()
 
 from utils.account import get_youtube_info, base_ydl_opts
 from utils.stringUtil import sanitize_title, sanitize_filename, clean_reship_url
+from utils.sys import ensure_yt_dlp_updated
 from utils.db import VideoDB
 from utils.constants import VideoStatus
 
@@ -128,14 +129,7 @@ def main():
     if not urls:
         parser.error("请提供至少一个 URL，或用 -f 指定 URL 列表文件")
 
-    # 与 src/index.py 一致：追新 yt-dlp 以躲避 YouTube bot 检测。
-    # upgrade_yt_dlp 自带每日节流（.yt-dlp-last-check），不会每次都跑网络。
-    try:
-        from upgrade_yt_dlp import main as upgrade_yt_dlp_main
-        print("正在检查 yt-dlp 版本...")
-        upgrade_yt_dlp_main()
-    except Exception as e:
-        print(f"yt-dlp 升级检查失败: {e}")
+    ensure_yt_dlp_updated()
 
     total = len(urls)
     results = []

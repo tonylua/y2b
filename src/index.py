@@ -12,17 +12,12 @@ from controllers.delete import delete_controller
 from controllers.list import list_controller
 from controllers.pending import fetch_pending_list
 from utils.progress import download_progress
-from utils.sys import clean_all_temp_video_files
+from utils.sys import clean_all_temp_video_files, ensure_yt_dlp_updated
 
 clean_all_temp_video_files()
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-try:
-    from upgrade_yt_dlp import main as upgrade_yt_dlp_main
-    print("正在检查 yt-dlp 版本...")
-    upgrade_yt_dlp_main()
-except Exception as e:
-    print(f"yt-dlp 升级检查失败: {e}")
+ensure_yt_dlp_updated()
 
 try:
     from upgrade_bilibili_api import main as upgrade_bilibili_api_main

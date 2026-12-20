@@ -4,6 +4,7 @@ import sys
 import glob
 import json
 import math
+import shutil
 import subprocess
 import logging
 from typing import Optional, Dict, List, Callable
@@ -1054,72 +1055,65 @@ def download_subtitles(
     return primary
 
 
+def _yt_dlp_cli_base_args() -> List[str]:
+    from .account import base_ydl_opts
+    opts = base_ydl_opts()
+    args = []
+    if opts.get('proxy'):
+        args += ['--proxy', opts['proxy']]
+    if opts.get('cookiefile'):
+        args += ['--cookies', opts['cookiefile']]
+    for runtime, cfg in (opts.get('js_runtimes') or {}).items():
+        path = cfg.get('path') if isinstance(cfg, dict) else None
+        args += ['--js-runtimes', f'{runtime}:{path}' if path else runtime]
+    for component in opts.get('remote_components') or []:
+        args += ['--remote-components', component]
+    return args
+
+
+def _pick_subtitle_candidate(candidates: List[str], languages: List[str]) -> str:
+    for lang in languages:
+        for c in candidates:
+            if re.search(rf"\.{re.escape(lang)}\.srt$", c, re.IGNORECASE):
+                return c
+    return sorted(candidates)[0]
+
+
 def _yt_dlp_download_subtitles(video_id: str, save_path: str, languages: List[str]) -> str | bool:
     out_dir = os.path.dirname(save_path) or '.'
     outtmpl = os.path.join(out_dir, f"{video_id}.%(ext)s")
     video_url = f"https://www.youtube.com/watch?v={video_id}"
-    # Try multiple strategies to maximize chance of getting English subtitles quickly
-    strategies = [
-        (['--write-auto-sub'], 'auto-sub only'),
-        (['--write-sub'], 'manual-sub only'),
-        (['--write-sub', '--write-auto-sub'], 'both subs'),
-    ]
 
-    # also try language variants for English
     lang_variants = []
     for lang in languages:
         if lang.lower() == 'en':
             lang_variants.extend(['en', 'en-US', 'en-GB'])
         else:
             lang_variants.append(lang)
+    lang_variants = list(dict.fromkeys(lang_variants))
 
-    tried = []
-    for flags, desc in strategies:
-        for lang in lang_variants:
-            args = ['--skip-download'] + flags + ['--sub-lang', lang, '--sub-format', 'srt', '-o', outtmpl, video_url]
-            tried.append((desc, lang))
-            try:
-                run_cli_command('yt-dlp', args)
-            except Exception as e:
-                print(f'yt-dlp {desc}({lang}) 失败:', e)
-                continue
+    commands = [(sys.executable, ['-m', 'yt_dlp', *_yt_dlp_cli_base_args()])]
+    if shutil.which('youtube-dl'):
+        commands.append(('youtube-dl', []))
 
-            candidates = glob.glob(os.path.join(out_dir, f"{video_id}*.srt"))
-            if not candidates:
-                continue
+    for command, prefix in commands:
+        args = prefix + [
+            '--skip-download', '--ignore-no-formats-error',
+            '--write-subs', '--write-auto-subs',
+            '--sub-langs', ','.join(lang_variants),
+            '--sub-format', 'srt', '-o', outtmpl, video_url,
+        ]
+        try:
+            run_cli_command(command, args)
+        except Exception as e:
+            print(f'{command} 字幕下载失败:', e)
+            continue
 
-            # prefer exact lang match
-            for c in candidates:
-                if re.search(rf"\.{re.escape(lang)}\.srt$", c, re.IGNORECASE):
-                    return c
+        candidates = glob.glob(os.path.join(out_dir, f"{video_id}*.srt"))
+        if candidates:
+            return _pick_subtitle_candidate(candidates, languages)
 
-            # fallback to any candidate
-            return candidates[0]
-
-    # try youtube-dl as an extra fallback if installed
-    try:
-        for flags, desc in strategies:
-            for lang in lang_variants:
-                args = ['--skip-download'] + flags + ['--sub-lang', lang, '--sub-format', 'srt', '-o', outtmpl, video_url]
-                tried.append((f'youtube-dl {desc}', lang))
-                try:
-                    run_cli_command('youtube-dl', args)
-                except Exception as e:
-                    print(f'youtube-dl {desc}({lang}) 失败:', e)
-                    continue
-
-                candidates = glob.glob(os.path.join(out_dir, f"{video_id}*.srt"))
-                if not candidates:
-                    continue
-
-                for c in candidates:
-                    if re.search(rf"\.{re.escape(lang)}\.srt$", c, re.IGNORECASE):
-                        return c
-                return candidates[0]
-    except Exception:
-        pass
-
-    print('尝试的 字幕下载 策略列表:', tried)
+    print('尝试的 字幕下载 策略列表:', f"langs={lang_variants}")
     return False
 
 
