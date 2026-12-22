@@ -685,41 +685,58 @@ def _split_bilingual_lines(lines: List[str]) -> tuple:
     return ' '.join(en_lines).strip(), ' '.join(cn_lines).strip()
 
 
-def _find_boundary(text: str, target: int, window: int = 16) -> int:
-    """在 target 附近找最近的断句点（标点或空格），返回切分位置。"""
+def _find_boundary(text: str, target: int, window: int = 16, max_cut: Optional[int] = None) -> int:
+    """在 target 附近找最近的断句点（标点或空格），返回切分位置。
+
+    max_cut 给出时，返回的切分位置不会超过 max_cut，避免断句点偏移后单行超长。
+    """
     if target <= 0:
         return 1
     if target >= len(text):
-        return len(text)
+        target = len(text) if max_cut is None else min(len(text), max_cut)
+    if max_cut is not None:
+        target = min(target, max_cut)
     marks = '，。！？；：、,.!?;:'
     for offset in range(window + 1):
         for pos in (target + offset, target - offset):
             if 0 < pos < len(text):
+                cut = pos + 1
+                if max_cut is not None and cut > max_cut:
+                    continue
                 if text[pos] in marks:
-                    return pos + 1
+                    return cut
                 if text[pos] == ' ':
-                    return pos + 1
-    return target
+                    return cut
+    return max(1, min(target, max_cut) if max_cut is not None else target)
 
 
-def _split_proportional(text: str, parts: int) -> List[str]:
-    """把文本按长度近似均分成 parts 段，尽量在标点/空格处断开。"""
+def _split_proportional(text: str, parts: int, max_len: Optional[int] = None) -> List[str]:
+    """把文本按长度近似均分成 parts 段，尽量在标点/空格处断开。
+
+    max_len 给出时保证每段长度不超过 max_len（超长时按需多切几段）。
+    """
     text = (text or '').strip()
-    if parts <= 1 or not text:
-        return [text] if text else []
+    if not text:
+        return []
+    if parts <= 1 and not (max_len is not None and len(text) > max_len):
+        return [text]
     pieces = []
     rest = text
-    for i in range(parts - 1):
-        target = int(round(len(rest) / (parts - i)))
-        cut = _find_boundary(rest, target)
+    while rest:
+        remaining_parts = max(1, parts - len(pieces))
+        over_limit = max_len is not None and len(rest) > max_len
+        if not over_limit and remaining_parts <= 1:
+            pieces.append(rest)
+            break
+        target = int(round(len(rest) / remaining_parts))
+        if max_len is not None:
+            target = min(target, max_len)
+        cut = _find_boundary(rest, target, max_cut=max_len)
+        cut = max(1, min(cut, len(rest)))
         piece = rest[:cut].strip()
         rest = rest[cut:].strip()
         if piece:
             pieces.append(piece)
-        if not rest:
-            break
-    if rest:
-        pieces.append(rest)
     return pieces
 
 
@@ -727,20 +744,17 @@ def _chunk_cue(en_text: str, cn_text: str, max_en: int, max_cn: int) -> List[tup
     """把一条（可能很长的）字幕切成若干块，返回 [(英文, 中文, 权重)]。
 
     权重用于按长度比例重新分配时间轴，避免一条字幕挂 40 秒铺满整屏。
-    max_en/max_cn 现在是单行字符限制，每块最多 2 行。
+    每块最多 2 行（1 行英文 + 1 行中文），所以英文和中文都按单行限制切分，
+    否则长英文/长中文会在一行里撑出视频左右边界。
     """
-    # 每块可以容纳约 2 行（中英各一行，或单语言 2 行）
-    chars_per_chunk_en = max_en * 2
-    chars_per_chunk_cn = max_cn * 2
-
     need = 1
     if en_text:
-        need = max(need, math.ceil(len(en_text) / chars_per_chunk_en))
+        need = max(need, math.ceil(len(en_text) / max_en))
     if cn_text:
-        need = max(need, math.ceil(len(cn_text) / chars_per_chunk_cn))
+        need = max(need, math.ceil(len(cn_text) / max_cn))
 
-    en_parts = _split_proportional(en_text, need)
-    cn_parts = _split_proportional(cn_text, need)
+    en_parts = _split_proportional(en_text, need, max_len=max_en)
+    cn_parts = _split_proportional(cn_text, need, max_len=max_cn)
 
     chunks = []
     for i in range(max(len(en_parts), len(cn_parts))):
@@ -778,10 +792,16 @@ def _ass_escape(text: str) -> str:
 
 
 def _max_chars_per_chunk(width: int, font_size: int, cjk: bool) -> int:
-    """按视频宽度估算单行字幕能放多少字符（保守估算，避免超屏）。"""
-    usable = width * 0.85  # 更保守的可用宽度
+    """按视频宽度估算单行字幕能放多少字符（保守估算，避免超屏）。
+    
+    计算逻辑：
+    - usable: 视频宽度 * 0.85（预留左右边距，避免贴边）
+    - per_char: 中文按 font_size 计算（宽高相等），英文按 font_size * 0.55 计算（等宽约 0.55）
+    - 额外乘以 0.9 作为安全系数，避免边界情况溢出
+    """
+    usable = width * 0.85  # 可用宽度（预留边距）
     per_char = font_size if cjk else font_size * 0.55
-    chars_per_line = int(usable / per_char)
+    chars_per_line = int(usable / per_char * 0.9)  # 额外 0.9 安全系数
     # 返回单行限制，chunk 函数内部会处理多行
     return max(6, chars_per_line)
 
@@ -822,7 +842,8 @@ def build_ass_from_srt(srt_path: str, ass_path: str, width: int, height: int) ->
             if en:
                 parts.append('{\\rEN}' + _ass_escape(en))
             if cn:
-                parts.append('{\\rCN\\q2}' + _ass_escape(cn))  # \q2 强制智能折行
+                # \q0 智能折行（与 WrapStyle 0 一致）；\q2 会禁用自动换行，长中文会撑出屏幕
+                parts.append('{\\rCN\\q0}' + _ass_escape(cn))
             if not parts:
                 continue
             style = 'CN' if cn else 'EN'
