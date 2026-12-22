@@ -176,11 +176,11 @@ def download_controller(session, url):
                 temp_save_path = os.path.join(current_session['save_dir'], f"{orig_id}.{current_session['resolution']}.tmp.mp4")
                 save_srt = os.path.join(current_session['save_dir'], f"{orig_id}.{subtitle_locale}.srt") if subtitle_locale else ''
 
+                # 字幕统一交给 add_subtitle 下载（带重试和多来源回退）；
+                # 在这里让 yt-dlp 顺带下载字幕时，字幕 429 会中断整个视频下载。
                 opts = {
                     **base_ydl_opts(),
-                    'writesubtitles': bool(need_subtitle),
-                    'subtitleslangs': [subtitle_locale],
-                    'writesubtitlesformat': 'srt' if need_subtitle else None,
+                    'writesubtitles': False,
                     'writethumbnail': True,
                     'outtmpl': temp_save_path,
                     'format': f"bv*[height<={current_session['resolution']}][ext=mp4]+ba[ext=m4a]/b[ext=mp4]",

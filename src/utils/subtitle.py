@@ -7,10 +7,10 @@ import math
 import shutil
 import subprocess
 import logging
+import time
 from typing import Optional, Dict, List, Callable
 from youtube_transcript_api import YouTubeTranscriptApi
 from youtube_transcript_api.formatters import SRTFormatter
-from .retry_decorator import retry
 from .db import VideoDB
 from .stringUtil import add_suffix_to_filename
 from .sys import run_cli_command, get_video_duration, get_video_size, join_root_path
@@ -1130,7 +1130,7 @@ def _yt_dlp_download_subtitles(video_id: str, save_path: str, languages: List[st
 
     for command, prefix in commands:
         args = prefix + [
-            '--skip-download', '--ignore-no-formats-error',
+            '--skip-download', '--ignore-no-formats-error', '--ignore-errors',
             '--write-subs', '--write-auto-subs',
             '--sub-langs', ','.join(lang_variants),
             '--sub-format', 'srt', '-o', outtmpl, video_url,
@@ -1139,8 +1139,8 @@ def _yt_dlp_download_subtitles(video_id: str, save_path: str, languages: List[st
             run_cli_command(command, args)
         except Exception as e:
             print(f'{command} 字幕下载失败:', e)
-            continue
 
+        # 某个语言失败（如 429）时其他语言可能已经写入文件，先检查再决定是否换下一个命令
         candidates = glob.glob(os.path.join(out_dir, f"{video_id}*.srt"))
         if candidates:
             return _pick_subtitle_candidate(candidates, languages)
@@ -1149,4 +1149,37 @@ def _yt_dlp_download_subtitles(video_id: str, save_path: str, languages: List[st
     return False
 
 
-retryable_download = retry(max_retries=3)(download_subtitles)
+def _download_subtitles_with_retry(
+    video_id: str,
+    save_path: str,
+    need_subtitle: str,
+    progress_callback: Optional[Callable[[int, str], None]] = None,
+    allow_translate: bool = True,
+    max_retries: int = 3,
+    retry_delay: float = 5.0,
+):
+    """下载字幕失败（返回 False 或抛异常）时重试；全部失败返回 False 或抛出最后一次异常。"""
+    last_exception = None
+    for attempt in range(1, max_retries + 1):
+        try:
+            result = download_subtitles(
+                video_id, save_path, need_subtitle, progress_callback, allow_translate)
+        except Exception as e:
+            last_exception = e
+            result = False
+        else:
+            if result:
+                return result
+            last_exception = None
+
+        if attempt < max_retries:
+            delay = retry_delay * attempt
+            print(f'字幕下载失败，{delay:g} 秒后重试 ({attempt}/{max_retries})...')
+            time.sleep(delay)
+
+    if last_exception is not None:
+        raise last_exception
+    return False
+
+
+retryable_download = _download_subtitles_with_retry
