@@ -1,0 +1,9 @@
+# Netscape HTTP Cookie File
+# 示例文件：复制为 config/youtube_cookies.txt 后填入真实值，
+# 或直接运行 python sync_youtube_cookies.py --login 自动生成。
+# 真实的 config/youtube_cookies.txt 已被 .gitignore 忽略，不要提交到仓库。
+.youtube.com	TRUE	/	TRUE	0	SID	REPLACE_WITH_REAL_VALUE
+.youtube.com	TRUE	/	TRUE	0	HSID	REPLACE_WITH_REAL_VALUE
+.youtube.com	TRUE	/	TRUE	0	SSID	REPLACE_WITH_REAL_VALUE
+.youtube.com	TRUE	/	TRUE	0	APISID	REPLACE_WITH_REAL_VALUE
+.youtube.com	TRUE	/	TRUE	0	SAPISID	REPLACE_WITH_REAL_VALUE

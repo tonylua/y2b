@@ -3,6 +3,7 @@ db/*.db
 __pycache__
 config/_*.json
 config/youtube_cookies.txt
+temp/
 config/.youtube_browser_profile/
 config/.youtube_cookie_sync
 config/.youtube_cookie_sync.lock

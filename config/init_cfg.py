@@ -74,12 +74,24 @@ def main():
     ensure_file_exists(llm_config_path, llm_config_content)
     ensure_file_exists(upload_config_path, upload_config_content)
 
+    # YouTube cookies：从仓库内的示例文件初始化（真实文件不入库）
+    youtube_cookies_path = 'config/youtube_cookies.txt'
+    youtube_cookies_sample = 'config/youtube_cookies.txt.example'
+    if not os.path.exists(youtube_cookies_path) and os.path.exists(youtube_cookies_sample):
+        with open(youtube_cookies_sample, 'r', encoding='utf-8') as src, \
+                open(youtube_cookies_path, 'w', encoding='utf-8') as dst:
+            dst.write(src.read())
+        print(f"Created {youtube_cookies_path} (from example)")
+    elif os.path.exists(youtube_cookies_path):
+        print(f"Already exists: {youtube_cookies_path}")
+
     print("\n配置文件初始化完成。")
     print("提示：")
     print("  - 编辑 config/_app_accounts.json 填写 B站账号密码")
     print("  - 编辑 config/_bili_cookie.json 填写 cookie（可选，用于上传）")
     print("  - 编辑 config/_llm.json 填写 API key 启用 LLM 增强（可选）")
     print("  - 编辑 config/_upload.json 设置上传后自动加入的合集（可选）")
+    print("  - 编辑 config/youtube_cookies.txt 填写 YouTube cookies，或运行 python sync_youtube_cookies.py --login 自动生成（可选）")
     print("  - config/glossary.json 可根据视频内容添加专业术语")
 
 if __name__ == "__main__":
