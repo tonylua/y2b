@@ -343,7 +343,8 @@ def add_subtitle(
         print(f"尝试补充字幕 {orig_id} {title} {subtitles_path}")
         try:
             update_progress(26, '正在下载字幕...')
-            subtitle_down_result = retryable_download(orig_id, subtitles_path, need_subtitle, update_progress)
+            subtitle_down_result = retryable_download(
+                orig_id, subtitles_path, need_subtitle, update_progress, ui_video_id=video_id)
 
             if subtitle_down_result:
                 actual_subtitle_type = subtitle_down_result['lang']
@@ -1022,7 +1023,10 @@ def download_subtitles(
     need_subtitle: str,
     progress_callback: Optional[Callable[[int, str], None]] = None,
     allow_translate: bool = True,
+    ui_video_id: str = None,
 ) -> Dict[str, str] | bool:
+    # video_id 是 YouTube 视频 ID（用于下载字幕）；ui_video_id 是前端进度用的 ID（用于术语确认）
+    confirm_id = ui_video_id or video_id
     def update_progress(percent: int, message: str):
         if progress_callback:
             progress_callback(percent, message)
@@ -1047,21 +1051,21 @@ def download_subtitles(
         # 拿到的不是英文，且下载不到英文 —— 需要翻译
         if not allow_translate:
             return {**primary, 'need_translate': True, 'target': 'en', 'make_bilingual': False}
-        return translate_and_merge(primary, make_bilingual=False, video_id=video_id, progress_callback=progress_callback)
+        return translate_and_merge(primary, make_bilingual=False, video_id=confirm_id, progress_callback=progress_callback)
 
     if need_subtitle == 'cn':
         if primary['lang'] == 'cn':
             return primary
         if not allow_translate:
             return {**primary, 'need_translate': True, 'target': 'cn', 'make_bilingual': False}
-        return translate_and_merge(primary, make_bilingual=False, video_id=video_id, progress_callback=progress_callback)
+        return translate_and_merge(primary, make_bilingual=False, video_id=confirm_id, progress_callback=progress_callback)
 
     # ---- 双语：优先用 LLM 翻译另一种语言（YouTube 自动翻译的中文质量很差）----
     if need_subtitle in ('bilingual', 'both'):
         if allow_translate and _llm_enabled():
             print('检测到 LLM 可用，双语字幕走模型翻译（跳过 YouTube 自动翻译的字幕）')
             try:
-                return translate_and_merge(primary, make_bilingual=True, video_id=video_id, progress_callback=progress_callback)
+                return translate_and_merge(primary, make_bilingual=True, video_id=confirm_id, progress_callback=progress_callback)
             except Exception as e:
                 print(f'LLM 翻译失败，回退下载另一语言字幕: {e}')
 
@@ -1082,7 +1086,7 @@ def download_subtitles(
         # 下载不到另一种语言 —— 需要用模型翻译后合并
         if not allow_translate:
             return {**primary, 'need_translate': True, 'target': 'cn', 'make_bilingual': True}
-        return translate_and_merge(primary, make_bilingual=True, video_id=video_id, progress_callback=progress_callback)
+        return translate_and_merge(primary, make_bilingual=True, video_id=confirm_id, progress_callback=progress_callback)
 
     return primary
 
@@ -1157,13 +1161,14 @@ def _download_subtitles_with_retry(
     allow_translate: bool = True,
     max_retries: int = 3,
     retry_delay: float = 5.0,
+    ui_video_id: str = None,
 ):
     """下载字幕失败（返回 False 或抛异常）时重试；全部失败返回 False 或抛出最后一次异常。"""
     last_exception = None
     for attempt in range(1, max_retries + 1):
         try:
             result = download_subtitles(
-                video_id, save_path, need_subtitle, progress_callback, allow_translate)
+                video_id, save_path, need_subtitle, progress_callback, allow_translate, ui_video_id)
         except Exception as e:
             last_exception = e
             result = False

@@ -218,7 +218,18 @@ function checkPendingTerms(videoId) {
     });
 }
 
+function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, function(c) {
+        return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c];
+    });
+}
+
 function showTermsModal(videoId, terms) {
+    // 轮询每秒都会触发，模态框已存在时不重复重建（否则会打断用户勾选）
+    if ($('#termsModal').length > 0) {
+        return;
+    }
+    window.pendingTermsForConfirm = terms;
     var modalHtml = `
         <div class="modal fade" id="termsModal" tabindex="-1" role="dialog">
             <div class="modal-dialog modal-lg" role="document">
@@ -233,10 +244,10 @@ function showTermsModal(videoId, terms) {
                         <p>请确认以下术语的翻译是否正确：</p>
                         <div id="termsList" style="max-height: 400px; overflow-y: auto;">
                             ${Object.entries(terms).map(([en, zh], idx) => `
-                                <div class="form-check" style="padding: 8px; border-bottom: 1px solid #eee;">
-                                    <input class="form-check-input" type="checkbox" id="term_${idx}" value="${en}" checked>
-                                    <label class="form-check-label" for="term_${idx}" style="cursor: pointer;">
-                                        <strong>${en}</strong> → ${zh}
+                                <div class="form-check" style="display: flex; align-items: center; padding: 8px; border-bottom: 1px solid #eee;">
+                                    <input class="form-check-input" type="checkbox" id="term_${idx}" value="${escapeHtml(en)}" checked style="position: static; margin: 0 8px 0 0; width: 1rem; height: 1rem; flex-shrink: 0;">
+                                    <label class="form-check-label" for="term_${idx}" style="cursor: pointer; margin: 0;">
+                                        <strong>${escapeHtml(en)}</strong> → ${escapeHtml(zh)}
                                     </label>
                                 </div>
                             `).join('')}
@@ -244,7 +255,7 @@ function showTermsModal(videoId, terms) {
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn btn-secondary" onclick="confirmTerms('${videoId}', {})">全部跳过</button>
-                        <button type="button" class="btn btn-primary" onclick="confirmSelectedTerms('${videoId}', ${JSON.stringify(terms).replace(/'/g, "\\'")})" data-terms='${JSON.stringify(terms)}'>确认选中</button>
+                        <button type="button" class="btn btn-primary" onclick="confirmSelectedTerms('${videoId}')">确认选中</button>
                     </div>
                 </div>
             </div>
@@ -254,10 +265,14 @@ function showTermsModal(videoId, terms) {
     // 移除旧模态框
     $('#termsModal').remove();
     $('body').append(modalHtml);
+    $('#termsModal').on('hidden.bs.modal', function() {
+        $(this).remove();
+    });
     $('#termsModal').modal('show');
 }
 
-function confirmSelectedTerms(videoId, allTerms) {
+function confirmSelectedTerms(videoId) {
+    var allTerms = window.pendingTermsForConfirm || {};
     var accepted = {};
     $('#termsList input[type="checkbox"]:checked').each(function() {
         var en = $(this).val();
