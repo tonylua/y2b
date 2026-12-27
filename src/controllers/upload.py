@@ -43,7 +43,10 @@ async def do_upload(session, video_id):
                 download_progress.set_error(video_id, '封面不存在且无法从视频提取')
                 raise FileNotFoundError('封面不存在', record['origin_id'])
 
-        if session['need_subtitle']:
+        # session 可能因服务重启（SECRET_KEY 每次启动重新生成）而丢失，
+        # 优先从数据库记录的 subtitle_lang 读取，session 仅作兜底
+        need_subtitle = record.get('subtitle_lang') or session.get('need_subtitle')
+        if need_subtitle:
             download_progress.update_stage(video_id, DownloadStage.PROCESSING_SUBTITLE, 55, '开始处理字幕')
 
             def subtitle_progress_callback(percent: int, message: str):

@@ -61,6 +61,8 @@
 let currentVideoId = null;
 let progressInterval = null;
 let notFoundCount = 0;
+// 每个 videoId 的术语弹窗只处理一次，避免轮询重复重建弹窗
+let termsHandled = {};
 // increase max not-found threshold to avoid false 'not found' during stage transitions
 const MAX_NOT_FOUND = 30;
 
@@ -97,6 +99,7 @@ $(document).ready(function() {
         
         $('#submitBtn').prop('disabled', true).text('处理中...');
         notFoundCount = 0;
+        termsHandled = {};
         
         $.ajax({
             url: '{{ url_for("download") }}',
@@ -208,7 +211,7 @@ function checkPendingTerms(videoId) {
         type: 'GET',
         dataType: 'json',
         success: function(data) {
-            if (data && data.terms) {
+            if (data && data.terms && !termsHandled[videoId]) {
                 showTermsModal(videoId, data.terms);
             }
         },
@@ -225,11 +228,13 @@ function escapeHtml(s) {
 }
 
 function showTermsModal(videoId, terms) {
-    // 轮询每秒都会触发，模态框已存在时不重复重建（否则会打断用户勾选）
-    if ($('#termsModal').length > 0) {
+    // 轮询每秒都会触发，模态框已存在或该 videoId 已处理过时不重复重建
+    if ($('#termsModal').length > 0 || termsHandled[videoId]) {
         return;
     }
+    termsHandled[videoId] = true;
     window.pendingTermsForConfirm = terms;
+    window.termsModalConfirmed = false;
     var modalHtml = `
         <div class="modal fade" id="termsModal" tabindex="-1" role="dialog">
             <div class="modal-dialog modal-lg" role="document">
@@ -267,6 +272,11 @@ function showTermsModal(videoId, terms) {
     $('body').append(modalHtml);
     $('#termsModal').on('hidden.bs.modal', function() {
         $(this).remove();
+        // 用户通过 X / 点击遮罩关闭而非点击按钮：视为全部跳过，
+        // 通知后端解除阻塞，避免下一个轮询周期又把弹窗弹出来
+        if (!window.termsModalConfirmed) {
+            confirmTerms(videoId, {});
+        }
     });
     $('#termsModal').modal('show');
 }
@@ -282,6 +292,7 @@ function confirmSelectedTerms(videoId) {
 }
 
 function confirmTerms(videoId, acceptedTerms) {
+    window.termsModalConfirmed = true;
     $.ajax({
         url: '/api/confirm_terms/' + videoId,
         type: 'POST',
