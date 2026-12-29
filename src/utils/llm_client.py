@@ -141,7 +141,17 @@ class LLMConfig:
         self.config = self._load_config()
 
     def _load_config(self) -> Dict[str, Any]:
-        """加载配置，不存在或解析失败返回禁用状态"""
+        """加载配置：优先 .env / 统一配置，回退到 JSON 文件。"""
+        try:
+            from .config import get_llm_config
+            env_config = get_llm_config()
+            # 如果 .env 中有配置（enabled 或 api_key 非空），使用 .env 配置
+            if env_config.get('enabled') or env_config.get('api_key'):
+                return env_config
+        except Exception:
+            pass
+        
+        # 回退到 JSON 文件
         try:
             with open(self.config_path, 'r', encoding='utf-8') as f:
                 return json.load(f)

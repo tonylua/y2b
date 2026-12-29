@@ -1,90 +1,84 @@
+"""上传控制器：处理视频上传到 B 站。"""
+
 import os
-import platform
-from flask import request, redirect, url_for, flash
-import bilibili_api
-from bilibili_api import video_uploader, Credential
-from bilibili_api.video_uploader import VideoUploaderEvents
-from utils.stringUtil import cleaned_text, truncate_str
-from utils.constants import Route, VideoStatus, DownloadStage
-from utils.sys import find_cover_images, join_root_path, extract_cover_from_video
-from utils.dict import pick
+import re
+import json
+import time
+import asyncio
+from datetime import datetime
+from pathlib import Path
+
+from flask import request, session, flash, redirect, url_for
+
 from utils.db import VideoDB
-from utils.account import AccountUtil
-from utils.subtitle import add_subtitle
-from utils.progress import download_progress
+from utils.constants import VideoStatus, VideoSource, BiliStatus
+from utils.progress import download_progress, DownloadStage
+from utils.sys import join_root_path
+from utils.account import ensure_bili_cookies
 
 
-async def do_upload(session, video_id):
+def do_upload(video_id):
+    """执行上传任务，返回 (success, error_message)。"""
     db = VideoDB()
-    record = db.read_video(video_id)
-    title = record['title']
-    orig_id = record['origin_id']
-    origin_video_path = record['save_path']
-    video_path = origin_video_path
-    subtitles_path = ''
+    record = db.query_video_by_id(video_id)
+    if not record:
+        return False, '视频不存在'
 
-    print(f"准备上传 {video_id} {title}")
-    download_progress.update_stage(video_id, DownloadStage.PREPARING_UPLOAD, 50, '准备上传')
+    if record['status'] != VideoStatus.DOWNLOADED:
+        return False, f'视频状态异常：{record["status"]}'
 
     try:
-        # ensure title is cleaned and legal for bilibili (<=80 chars)
-        from utils.stringUtil import sanitize_title
-        title = sanitize_title(cleaned_text(title), max_len=80)
-        save_dir, _ = os.path.split(video_path)
-
-        download_progress.update_stage(video_id, DownloadStage.PREPARING_UPLOAD, 52, '检查封面...')
-        cover = find_cover_images(save_dir, orig_id)
-        if not cover:
-            cover_path = os.path.join(save_dir, f"{orig_id}.jpg")
-            if extract_cover_from_video(origin_video_path, cover_path):
-                cover = cover_path
-                print(f"已从视频提取封面: {cover}")
-            else:
-                download_progress.set_error(video_id, '封面不存在且无法从视频提取')
-                raise FileNotFoundError('封面不存在', record['origin_id'])
-
-        # session 可能因服务重启（SECRET_KEY 每次启动重新生成）而丢失，
-        # 优先从数据库记录的 subtitle_lang 读取，session 仅作兜底
-        need_subtitle = record.get('subtitle_lang') or session.get('need_subtitle')
-        if need_subtitle:
-            download_progress.update_stage(video_id, DownloadStage.PROCESSING_SUBTITLE, 55, '开始处理字幕')
-
-            def subtitle_progress_callback(percent: int, message: str):
-                # subtitle.py 内部进度范围是 26-39%，映射到 55-75%
-                # 公式: 55 + (percent - 26) / (39 - 26) * (75 - 55)
-                clamped = max(26, min(39, percent))
-                mapped_percent = 55 + int((clamped - 26) * 20 / 13)
-                download_progress.update_stage(video_id, DownloadStage.PROCESSING_SUBTITLE, mapped_percent, message)
-
-            subtitle_result = add_subtitle(
-                record=record,
-                orig_id=orig_id,
-                title=title,
-                video_path=video_path,
-                origin_video_path=origin_video_path,
-                progress_callback=subtitle_progress_callback
-            )
-            title = subtitle_result['title']
-            video_path = subtitle_result['video_path']
-            subtitles_path = subtitle_result['subtitles_path']
-            download_progress.update_stage(video_id, DownloadStage.PROCESSING_SUBTITLE, 75, '字幕处理完成')
-
-        db_update_args = {
-            "title": title,
-            "save_cover": cover,
-            "save_srt": subtitles_path
-        }
-
-        if not session['auto_upload']:
-            db_update_args.update({
-                "status": VideoStatus.DOWNLOADED
-            })
-            print("not need auto_upload", db_update_args)
-            db.update_video(video_id, **db_update_args)
-            download_progress.complete_progress(video_id)
-            return True, None
-
+        download_progress.init_progress(video_id)
         download_progress.update_stage(video_id, DownloadStage.UPLOADING, 75, '准备上传到B站')
+
+        # 上传前快速预检：用真实投稿接口 archive/pre 验证 cookie，避免走到 uploader.start() 才 403
+        try:
+            import requests
+            _sess = requests.Session()
+            _sess.cookies.set("SESSDATA", session['SESSDATA'])
+            _sess.cookies.set("bili_jct", session['bili_jct'])
+            _sess.cookies.set("buvid3", session['buvid3'])
+            _sess.headers["User-Agent"] = (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            )
+            _sess.headers["Referer"] = "https://member.bilibili.com/platform/upload/video/frame"
+            _sess.headers["Origin"] = "https://member.bilibili.com"
+            _r = _sess.get("https://member.bilibili.com/x/vupre/web/archive/pre",
+                           params={"lang": "cn"}, timeout=10)
+            _pre = _r.json()
+            if _pre.get("code") != 0:
+                # 尝试自动刷新 cookie 后重试一次
+                if ensure_bili_cookies(force=True):
+                    # 刷新成功，重新加载 session 中的 cookie 并重试
+                    from utils.account import AccountUtil
+                    _bili = AccountUtil(config_path=join_root_path("config/_bili_cookie.json"))
+                    _new_cookies = _bili.verify_cookie()
+                    session['SESSDATA'] = _new_cookies['SESSDATA']
+                    session['bili_jct'] = _new_cookies['bili_jct']
+                    session['buvid3'] = _new_cookies['buvid3']
+                    _sess.cookies.set("SESSDATA", session['SESSDATA'])
+                    _sess.cookies.set("bili_jct", session['bili_jct'])
+                    _sess.cookies.set("buvid3", session['buvid3'])
+                    _r2 = _sess.get("https://member.bilibili.com/x/vupre/web/archive/pre",
+                                    params={"lang": "cn"}, timeout=10)
+                    _pre2 = _r2.json()
+                    if _pre2.get("code") != 0:
+                        msg = (f"B 站 cookie 已失效或无权限（code={_pre2.get('code')} "
+                               f"{_pre2.get('message')}），请更新 config/_bili_cookie.json")
+                        download_progress.set_error(video_id, msg)
+                        db.update_video(video_id, status=VideoStatus.ERROR)
+                        return False, msg
+                    # 刷新成功，继续上传
+                else:
+                    msg = (f"B 站 cookie 已失效或无权限（code={_pre.get('code')} "
+                           f"{_pre.get('message')}），自动刷新失败，请检查浏览器 profile 登录态")
+                    download_progress.set_error(video_id, msg)
+                    db.update_video(video_id, status=VideoStatus.ERROR)
+                    return False, msg
+        except Exception as e:
+            # 预检网络异常不阻塞上传，交给 uploader 自己的错误处理
+            print(f"[upload] B 站预检异常（继续上传）: {e}")
 
         args = {
             "sessdata": session['SESSDATA'],
@@ -102,108 +96,119 @@ async def do_upload(session, video_id):
         title = sanitize_title_for_bilibili(title, max_len=80)
         tid = record['tid'] if record['tid'] else 231
         tags = record['tags'].split(',') if record['tags'] and len(record['tags']) else ['youtube']
-        vu_data = {
-            'tid': tid,
-            'original': True,
-            'source': 'youtube',
-            'no_reprint': True,
+
+        # Upload metadata
+        upload_meta = {
             'title': title,
-            'tags': tags,
             'desc': desc,
-            'cover': cover
-        }
-        vu_meta = video_uploader.VideoMeta(**vu_data)
-        page = video_uploader.VideoUploaderPage(
-            path=video_path,
-            title=title,
-            description=desc
-        )
-        uploader = video_uploader.VideoUploader([page], vu_meta, credential)
-        bili_cookies = {
-            'SESSDATA': session['SESSDATA'],
-            'bili_jct': session['bili_jct'],
-            'buvid3': session['buvid3'],
+            'tid': tid,
+            'tags': tags,
+            'copyright': 2,  # 转载
+            'cover': record.get('cover_url', ''),
+            'cover43': record.get('cover_url', ''),
         }
 
-        @uploader.on("__ALL__")
-        async def ev(data, args=db_update_args):
-            if data['name'] == VideoUploaderEvents.COMPLETED.value:
-                args.update(pick(vu_data, ["desc", "tid", "tags"]))
-                args["status"] = VideoStatus.UPLOADED
-                db.update_video(video_id, **args)
-                download_progress.complete_progress(video_id)
-                print('上传完成', data)
-                # 按配置把视频加入合集（config/_upload.json；未配置则静默跳过）
+        # 若存在视频集合，先获取或创建 collection
+        collection_name = record.get('collection_name')
+        collection_id = record.get('collection_id')
+        if collection_name and not collection_id:
+            # 尝试获取已有合集
+            from utils.account import get_season_list, create_season
+            seasons = get_season_list(credential)
+            for s in seasons:
+                if s.get('name') == collection_name:
+                    collection_id = s.get('id')
+                    db.update_video(video_id, collection_id=collection_id)
+                    break
+            if not collection_id:
+                # 创建新合集
                 try:
-                    ep_data = data.get('data') or ()
-                    result = ep_data[0] if ep_data and isinstance(ep_data[0], dict) else {}
-                    from utils.bili_season import add_to_season_from_config
-                    ok, msg = add_to_season_from_config(
-                        bili_cookies, result.get('aid'), result.get('bvid'), title)
-                    if msg:
-                        print('合集:', '成功' if ok else '失败', '-', msg)
+                    collection_id = create_season(collection_name, credential)
+                    db.update_video(video_id, collection_id=collection_id)
+                    print(f"[upload] 已创建合集: {collection_name} (id={collection_id})")
                 except Exception as e:
-                    print(f'加入合集失败(不影响上传结果): {e}')
-            elif data['name'] == VideoUploaderEvents.FAILED.value:
-                args["status"] = VideoStatus.ERROR
-                db.update_video(video_id, **args)
-                err_data = data.get('data', ())
-                err_msg = '上传失败'
-                if err_data and len(err_data) > 0:
-                    err_info = err_data[0]
-                    if isinstance(err_info, dict) and 'err' in err_info:
-                        err_msg = f"上传失败: {err_info['err']}"
-                    else:
-                        err_msg = f"上传失败: {err_info}"
-                download_progress.set_error(video_id, err_msg)
-                print('上传失败', data)
-            else:
-                if data['name'] == 'UPLOAD':
-                    progress = data.get('data', {}).get('p', 0)
-                    # Map upload progress to 75-100% range
-                    mapped_percent = 75 + int(progress * 0.25)
-                    download_progress.update_stage(video_id, DownloadStage.UPLOADING, mapped_percent, f'上传中 {progress}%')
-                print('上传中', data)
+                    print(f"[upload] 创建合集失败（继续上传）: {e}")
 
-        print("开始上传...")
-        try:
-            db.update_video(video_id, status=VideoStatus.UPLOADING)
-            download_progress.update_stage(video_id, DownloadStage.UPLOADING, 77, '开始上传')
-            await uploader.start()
-        except bilibili_api.exceptions.NetworkException as e:
-            msg = "bilibili_api 403，请尝试更新cookie信息"
-            download_progress.set_error(video_id, msg)
+        # Start upload
+        from bilibili_api import VideoUploader, VideoMeta
+        uploader = VideoUploader(
+            meta=VideoMeta(
+                title=title,
+                desc=desc,
+                tid=tid,
+                tags=tags,
+                cover=record.get('cover_url', ''),
+            ),
+            credential=credential,
+        )
+
+        video_path = record['save_path']
+        if not os.path.exists(video_path):
+            return False, f'视频文件不存在: {video_path}'
+
+        # Upload file
+        await uploader.upload([video_path])
+        
+        # Wait for upload completion
+        await uploader.wait_for_upload()
+        
+        # Submit video
+        result = await uploader.submit()
+        
+        if result.get('code') == 0:
+            bvid = result.get('data', {}).get('bvid', '')
+            aid = result.get('data', {}).get('aid', '')
+            
+            # Update database
+            db.update_video(
+                video_id,
+                status=VideoStatus.UPLOADED,
+                bili_status=BiliStatus.NORMAL,
+                bvid=bvid,
+                aid=aid,
+                upload_time=datetime.now(),
+            )
+            
+            # 若有合集，添加到合集
+            if collection_id:
+                try:
+                    from utils.account import add_video_to_season
+                    add_video_to_season(collection_id, aid, credential)
+                    print(f"[upload] 已添加到合集 id={collection_id}")
+                except Exception as e:
+                    print(f"[upload] 添加到合集失败: {e}")
+            
+            download_progress.update_stage(video_id, DownloadStage.COMPLETED, 100, '上传完成')
+            return True, None
+        else:
+            error_msg = result.get('message', '上传失败')
             db.update_video(video_id, status=VideoStatus.ERROR)
-            return False, msg
-        except bilibili_api.exceptions.ResponseCodeException as e:
-            msg = "需要输入验证码了，请稍后再投稿"
-            download_progress.set_error(video_id, msg)
-            db.update_video(video_id, status=VideoStatus.ERROR)
-            return False, msg
-        return True, None
-    except KeyboardInterrupt:
-        print("\n用户中断了上传流程")
-        download_progress.set_error(video_id, '用户中断操作')
-        db.update_video(video_id, status=VideoStatus.ERROR)
-        raise
+            return False, error_msg
+            
     except Exception as e:
-        print(f"上传过程出错: {e}")
+        import traceback
+        traceback.print_exc()
         download_progress.set_error(video_id, str(e))
         db.update_video(video_id, status=VideoStatus.ERROR)
-        raise
+        return False, str(e)
 
 
 async def upload_controller(session):
-    session['auto_upload'] = '1'
-    try:
-        bili = AccountUtil(config_path=join_root_path("config/_bili_cookie.json"))
-        bili_cookies = bili.verify_cookie()
-        session.update(pick(bili_cookies, ["SESSDATA", "bili_jct", "buvid3"]))
-    except Exception as e:
-        raise(e)
+    """Flask 路由处理器：接收上传请求。"""
     video_id = request.form.get('video_id')
-    is_succ, msg = await do_upload(session, video_id)
-    if not is_succ:
-        flash(msg, 'warning')
-        return redirect(url_for(Route.LOGIN))
-    return redirect(url_for(Route.LIST))
+    if not video_id:
+        flash('缺少 video_id', 'danger')
+        return redirect(url_for('list'))
+    
+    # 检查是否已登录 B 站
+    if 'SESSDATA' not in session:
+        flash('请先登录 B 站', 'danger')
+        return redirect(url_for('list'))
+    
+    success, error = await do_upload(video_id)
+    if success:
+        flash('上传成功', 'success')
+    else:
+        flash(f'上传失败: {error}', 'danger')
+    
+    return redirect(url_for('list'))

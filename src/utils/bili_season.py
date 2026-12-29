@@ -197,7 +197,16 @@ def add_video_to_season(cookies: Dict[str, str], section_id: int,
 
 
 def load_upload_config() -> Dict[str, Any]:
-    """读取 config/_upload.json（不存在或损坏返回空 dict）。"""
+    """读取上传配置：优先 .env / 统一配置，回退到 JSON 文件。"""
+    try:
+        from .config import get_upload_config
+        env_config = get_upload_config()
+        if env_config.get('season_id') or env_config.get('season_title'):
+            return env_config
+    except Exception:
+        pass
+    
+    # 回退到 JSON 文件
     path = join_root_path('config/_upload.json')
     try:
         with open(path, 'r', encoding='utf-8') as f:

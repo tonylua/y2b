@@ -12,12 +12,74 @@ from yt_dlp import YoutubeDL
 from .stringUtil import cleaned_text
 from .sys import join_root_path
 from ._exception import CookieException, ExceptionEnum
+from .config import get_config, get_bili_config
 
-YOUTUBE_PROXY = 'socks5://127.0.0.1:10808'
+YOUTUBE_PROXY = get_config('youtube_proxy', 'socks5://127.0.0.1:10808')
 _COOKIE_SYNC_STATE = join_root_path('config/.youtube_cookie_sync')
 _COOKIE_SYNC_SCRIPT = join_root_path('sync_youtube_cookies.py')
-_COOKIE_SYNC_INTERVAL = int(os.environ.get('Y2B_COOKIE_SYNC_INTERVAL', '600'))
+_COOKIE_SYNC_INTERVAL = get_config('cookie_sync_interval', 600)
 _cookie_sync_lock = threading.Lock()
+_BILI_COOKIE_SYNC_STATE = join_root_path('config/.bili_cookie_sync')
+_BILI_COOKIE_SYNC_SCRIPT = join_root_path('sync_bili_cookies.py')
+_BILI_COOKIE_SYNC_INTERVAL = get_config('bili_cookie_sync_interval', 600)
+_bili_cookie_sync_lock = threading.Lock()
+
+
+def ensure_bili_cookies(force: bool = False, timeout: int = 90) -> bool:
+    """按需用持久化浏览器 profile 刷新 config/_bili_cookie.json。
+
+    - 默认按 Y2B_BILI_COOKIE_SYNC_INTERVAL 秒节流
+    - 设置环境变量 Y2B_BILI_COOKIE_AUTO_SYNC=0 可关闭自动同步
+    - 返回 True 表示本次实际执行了同步且成功
+    """
+    if not get_config('bili_cookie_auto_sync', True):
+        return False
+    if os.environ.get('Y2B_BILI_COOKIE_SYNC_IN_PROGRESS'):
+        return False
+    if not os.path.exists(_BILI_COOKIE_SYNC_SCRIPT):
+        return False
+
+    with _bili_cookie_sync_lock:
+        now = time.time()
+        if not force and os.path.exists(_BILI_COOKIE_SYNC_STATE):
+            try:
+                with open(_BILI_COOKIE_SYNC_STATE, 'r', encoding='utf-8') as f:
+                    last = float(f.read().strip() or 0)
+                if now - last < _BILI_COOKIE_SYNC_INTERVAL:
+                    return False
+            except Exception:
+                pass
+
+        env = dict(os.environ)
+        env['Y2B_BILI_COOKIE_SYNC_IN_PROGRESS'] = '1'
+        env['PYTHONIOENCODING'] = 'utf-8'
+        try:
+            result = subprocess.run(
+                [sys.executable, _BILI_COOKIE_SYNC_SCRIPT],
+                capture_output=True, text=True, timeout=timeout,
+                env=env, encoding='utf-8', errors='replace'
+            )
+            ok = result.returncode == 0
+            output = (result.stdout or '').strip()
+            if ok:
+                print(f"[bili-cookie] {output.splitlines()[-1] if output else 'B 站 cookies 已自动更新'}")
+            else:
+                detail = (output or result.stderr or '').strip()
+                if detail:
+                    print(f"[bili-cookie] 自动同步失败: {detail.splitlines()[-1]}")
+        except subprocess.TimeoutExpired:
+            ok = False
+            print(f'[bili-cookie] 自动同步超时（{timeout}s）')
+        except Exception as e:
+            ok = False
+            print(f'[bili-cookie] 自动同步出错: {e}')
+
+        try:
+            with open(_BILI_COOKIE_SYNC_STATE, 'w', encoding='utf-8') as f:
+                f.write(str(time.time()))
+        except Exception:
+            pass
+        return ok
 
 
 def is_bot_check_error(error) -> bool:
@@ -36,7 +98,7 @@ def ensure_youtube_cookies(force: bool = False, timeout: int = 90) -> bool:
     - 设置环境变量 Y2B_COOKIE_AUTO_SYNC=0 可关闭自动同步
     - 返回 True 表示本次实际执行了同步且成功
     """
-    if os.environ.get('Y2B_COOKIE_AUTO_SYNC', '1') == '0':
+    if not get_config('cookie_auto_sync', True):
         return False
     if os.environ.get('Y2B_COOKIE_SYNC_IN_PROGRESS'):
         return False
@@ -87,18 +149,13 @@ def ensure_youtube_cookies(force: bool = False, timeout: int = 90) -> bool:
         return ok
 
 def load_app_accounts() -> List[Dict[str, Any]]:
-    """
-    加载并解析应用账户信息。
+    """加载应用账户：优先 .env，回退到 JSON。"""
+    # 优先从 .env / 配置读取
+    app_config = get_config('app_accounts', {})
+    if app_config.get('username'):
+        return [{'username': app_config['username'], 'password': app_config['password']}]
     
-    从指定的JSON文件中读取用户账户数据，该文件应包含一个名为'users'的键，
-    其值为一个字典列表，每个字典代表一个用户，包含'username'和'password'键。
-    
-    :return: 一个字典列表，即 'users' 字段，每个字典包含用户信息。例如：
-             [
-                 {'username': 'user1', 'password': 'hashed_password1'},
-                 {'username': 'user2', 'password': 'hashed_password2'}
-             ]
-    """
+    # 回退到 JSON 文件
     with open(join_root_path('config/_app_accounts.json'), 'r') as file:
         accounts_data = json.load(file)
     return accounts_data['users']

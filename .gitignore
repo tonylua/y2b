@@ -7,6 +7,12 @@ temp/
 config/.youtube_browser_profile/
 config/.youtube_cookie_sync
 config/.youtube_cookie_sync.lock
+config/.bili_browser_profile/
+config/.bili_cookie_sync
+config/.bili_cookie_sync.lock
+.env
+bili_debug.html
+debug_bili.py
 *venv/
 .session.vim
 .yt-dlp-last-check

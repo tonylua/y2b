@@ -1,128 +1,209 @@
-import sys
-import os
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+"""批量素材下载：URL 收集、去重、状态文件、并发调度、数据库写入�?
+用法�?    python cli/download.py <url> [<url>...]           # 命令�?URL
+    python cli/download.py -f urls.txt                # 每行一�?URL�? 注释
+    python cli/download.py --out DIR ...              # 指定输出目录
+    python cli/download.py --workers 3 ...            # 并发数（默认 1�?    python cli/download.py --retry-failed ...         # 重试上次失败�?URL
+    python cli/download.py --no-db ...                # 不写数据�?
+断点续跑�?outdir>/.download_done.json 记录 done/failed�?Ctrl+C 中断时保存状态，下次重跑继续�?"""
 
 import argparse
-from yt_dlp import YoutubeDL
-from common import setup_path, get_project_root, cli_progress, cli_progress_done, default_save_dir
+import json
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+_cli_dir = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, _cli_dir)
+sys.path.insert(0, os.path.join(_cli_dir, 'core'))
+sys.path.insert(0, os.path.join(_cli_dir, '..', 'src'))
+
+from common import setup_path, get_project_root, default_save_dir  # noqa: E402
+from url_kind import is_video  # noqa: E402
+from state import load_state, save_state, mark_done, mark_failed  # noqa: E402
 
 setup_path()
 
-from utils.account import get_youtube_info, base_ydl_opts, ensure_youtube_cookies, is_bot_check_error
-from utils.stringUtil import sanitize_title, sanitize_filename, clean_reship_url
-from utils.sys import ensure_yt_dlp_updated
-from utils.db import VideoDB
-from utils.constants import VideoStatus
+_DOWNLOAD_ONE = Path(_cli_dir) / "download_one.py"
+_ROOT = get_project_root()
+
+_INTERRUPT_RETURNCODES = {130, -1073741510, 3221225786}
+_VIDEO_TIMEOUT = 7200
+_IMAGE_TIMEOUT = 300
+_ACTIVE_PROCS: set[subprocess.Popen] = set()
+_ACTIVE_LOCK = threading.Lock()
 
 
-def download_one(url):
-    """下载单个视频并写入数据库，成功返回 video_id，失败返回 None。"""
-    url = clean_reship_url(url)
-    resolution = '1080'
-    user = 'cli'
+def _kill_active_procs():
+    with _ACTIVE_LOCK:
+        procs = list(_ACTIVE_PROCS)
+    for p in procs:
+        try:
+            p.kill()
+        except OSError:
+            pass
 
-    print(f"正在获取视频信息: {url}")
-    info = get_youtube_info(url)
-    orig_id = info['id']
-    title = sanitize_title(info.get('title', ''))
-    file_size = info.get('file_size', 0)
-    print(f"视频: {title} ({orig_id})")
-    if file_size:
-        print(f"预估大小: {file_size / 1024 / 1024:.1f} MB")
 
-    save_dir = default_save_dir()
-    # 以正式标题命名，视频 id 作为方括号后缀附加（保留 id 便于封面匹配与查重）。
-    # 仅当「标题 + id 后缀」总长仍在 max_len 内时才附加 id，否则只用标题。
-    max_len = 80
-    safe_title = sanitize_filename(info.get('title', ''), max_len=max_len)
-    suffix = f" [{orig_id}]"
-    if len(safe_title) + len(suffix) <= max_len:
-        base_name = f"{safe_title}{suffix}"
-    else:
-        base_name = safe_title
-    final_save_path = os.path.join(save_dir, f"{base_name}.{resolution}.mp4")
-    temp_save_path = os.path.join(save_dir, f"{base_name}.{resolution}.tmp.mp4")
+def _kill_proc(proc: subprocess.Popen):
+    if proc.poll() is None:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    try:
+        proc.wait(timeout=10)
+    except Exception:
+        pass
 
-    if os.path.exists(final_save_path):
-        print(f"文件已存在，跳过下载: {final_save_path}")
-    else:
-        def progress_hook(d):
-            status = d.get('status')
-            if status == 'downloading':
-                total = d.get('total_bytes') or d.get('total_bytes_estimate') or 0
-                downloaded = d.get('downloaded_bytes') or 0
-                percent = int(downloaded * 100 / total) if total else 0
-                cli_progress(percent, f"下载中... {downloaded // 1024 // 1024}MB")
-            elif status == 'finished':
-                cli_progress(100, '下载完成')
-                cli_progress_done()
 
-        opts = {
-            **base_ydl_opts(),
-            'outtmpl': temp_save_path,
-            'format': f"bv*[height<={resolution}][ext=mp4]+ba[ext=m4a]/b[ext=mp4]",
-            'continuedl': True,
-            'retries': 10,
-            'fragment_retries': 10,
-            'writethumbnail': True,
-            'progress_hooks': [progress_hook],
-        }
+def _download_one_subprocess(url: str, outdir: Path) -> tuple[bool, str]:
+    """子进程调 download_one.py，逐行转发输出，返�?(success, path_or_error)�?""
+    kind = "video" if is_video(url) else "image"
+    timeout = _VIDEO_TIMEOUT if kind == "video" else _IMAGE_TIMEOUT
+    cmd = [sys.executable, str(_DOWNLOAD_ONE), url, str(outdir.resolve())]
+    print(f"\n===== 下载 {'视频' if kind == 'video' else '图片'}: {url} =====", flush=True)
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, encoding="utf-8", errors="replace")
+    except OSError as e:
+        return False, f"{type(e).__name__}: {e}"
+    with _ACTIVE_LOCK:
+        _ACTIVE_PROCS.add(proc)
 
-        print("开始下载...")
-        with YoutubeDL(opts) as ydl:
+    timed_out = threading.Event()
+
+    def _on_timeout():
+        timed_out.set()
+        _kill_proc(proc)
+
+    timer = threading.Timer(timeout, _on_timeout)
+    timer.daemon = True
+    timer.start()
+    last_line = ""
+    try:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            line = line.rstrip("\r\n")
+            if line.startswith("{") and '"status"' in line:
+                last_line = line
+                continue
+            print(line, flush=True)
+        rc = proc.wait()
+    except KeyboardInterrupt:
+        _kill_proc(proc)
+        raise
+    finally:
+        timer.cancel()
+        with _ACTIVE_LOCK:
+            _ACTIVE_PROCS.discard(proc)
+        if proc.stdout is not None:
             try:
-                ydl.download([url])
-            except Exception as dl_err:
-                if is_bot_check_error(dl_err) and ensure_youtube_cookies(force=True):
-                    print('YouTube 触发 bot 检查，已刷新 cookie，重试下载...')
-                    with YoutubeDL(opts) as ydl_retry:
-                        ydl_retry.download([url])
-                else:
-                    raise
+                proc.stdout.close()
+            except Exception:
+                pass
+    if timed_out.is_set():
+        return False, f"超时（{timeout // 60}min�?
+    if rc in _INTERRUPT_RETURNCODES:
+        raise KeyboardInterrupt
+    if last_line:
+        try:
+            data = json.loads(last_line)
+            if data.get("status") == "ok":
+                return True, data.get("path", "")
+            return False, data.get("error", "")[:300]
+        except json.JSONDecodeError:
+            pass
+    return rc == 0, "" if rc == 0 else f"exit code {rc}"
 
-        if os.path.exists(temp_save_path):
-            os.rename(temp_save_path, final_save_path)
+
+def _write_db(url: str, path: str, user: str = "cli") -> int | None:
+    """视频下载成功后写入数据库；图片不写�?""
+    if not is_video(url):
+        return None
+    try:
+        from utils.db import VideoDB
+        from utils.constants import VideoStatus
+        from utils.stringUtil import sanitize_title
+        import re
+        m = re.search(r"\[([0-9A-Za-z_-]{11})\]", Path(path).name)
+        orig_id = m.group(1) if m else Path(path).stem
+        title = Path(path).stem
+        db = VideoDB()
+        existing = db.query_video_by_origin_id(user, orig_id)
+        if existing:
+            video_id = existing["id"]
+            db.update_video(video_id, save_path=path, status=VideoStatus.DOWNLOADED)
         else:
-            print(f"错误: 临时文件不存在 {temp_save_path}")
-            return None
-
-    db = VideoDB()
-    existing = db.query_video_by_origin_id(user, orig_id)
-    if existing:
-        video_id = existing['id']
-        db.update_video(video_id, save_path=final_save_path, status=VideoStatus.DOWNLOADED)
-    else:
-        video_id = db.create_video(
-            user=user,
-            origin_id=orig_id,
-            origin_url=url,
-            save_path=final_save_path,
-            save_srt='',
-            title=title,
-            subtitle_lang=''
-        )
-        db.update_video(video_id, status=VideoStatus.DOWNLOADED)
-
-    print(f"\n完成! video_id={video_id}")
-    print(f"文件: {final_save_path}")
-    return video_id
+            video_id = db.create_video(
+                user=user, origin_id=orig_id, origin_url=url,
+                save_path=path, save_srt="", title=sanitize_title(title),
+                subtitle_lang="")
+            db.update_video(video_id, status=VideoStatus.DOWNLOADED)
+        print(f"[download] 数据库记�?video_id={video_id}")
+        return video_id
+    except Exception as e:
+        print(f"[download] 写数据库失败（文件已下载�? {e}")
+        return None
 
 
-def read_url_file(path):
+def _iter_downloads(urls: list[str], outdir: Path, workers: int):
+    """并发下载，按完成顺序产出 (url, success, path)�?""
+    q: queue.Queue = queue.Queue()
+
+    def work(url: str):
+        try:
+            ok, path = _download_one_subprocess(url, outdir)
+            q.put((url, ok, path))
+        except Exception as e:
+            print(f"[download] 下载异常：{url}（{type(e).__name__}: {e}�?)
+            q.put((url, False, str(e)[:300]))
+
+    def spawn(url: str):
+        threading.Thread(target=work, args=(url,), daemon=True).start()
+
+    for url in urls[:workers]:
+        spawn(url)
+    next_idx = workers
+    done = 0
+    try:
+        while done < len(urls):
+            try:
+                url, ok, path = q.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            done += 1
+            if next_idx < len(urls):
+                spawn(urls[next_idx])
+                next_idx += 1
+            yield url, ok, path
+    except KeyboardInterrupt:
+        _kill_active_procs()
+        raise
+
+
+def read_url_file(path: str) -> list[str]:
     urls = []
-    with open(path, 'r', encoding='utf-8-sig') as f:
+    with open(path, "r", encoding="utf-8-sig") as f:
         for line in f:
             line = line.strip()
-            if line and not line.startswith('#'):
+            if line and not line.startswith("#"):
                 urls.append(line)
     return urls
 
 
 def main():
-    parser = argparse.ArgumentParser(description='下载 YouTube 视频（支持批量）')
-    parser.add_argument('urls', nargs='*', help='一个或多个 YouTube 视频 URL')
-    parser.add_argument('-f', '--file', help='URL 列表文件，每行一个，空行和 # 开头的行会被忽略')
+    parser = argparse.ArgumentParser(description="批量下载素材（YouTube/B站视�?+ 图片�?)
+    parser.add_argument("urls", nargs="*", help="一个或多个 URL")
+    parser.add_argument("-f", "--file", help="URL 列表文件，每行一个，# 开头的行会被忽�?)
+    parser.add_argument("--out", help="输出目录（默�?static/video/YYYYMMDD�?)
+    parser.add_argument("--workers", type=int, default=1,
+                        help="并发下载数（默认 1；YouTube 并发太高易被限速）")
+    parser.add_argument("--retry-failed", action="store_true",
+                        help="重试上次失败�?URL（默认失败会被跳过）")
+    parser.add_argument("--no-db", action="store_true", help="不写数据�?)
     args = parser.parse_args()
 
     urls = list(args.urls)
@@ -132,37 +213,61 @@ def main():
         except OSError as e:
             parser.error(f"无法读取文件 {args.file}: {e}")
 
-    # 去重并保持顺序
-    urls = list(dict.fromkeys(urls))
+    urls = list(dict.fromkeys(u.strip() for u in urls if u.strip()))
     if not urls:
-        parser.error("请提供至少一个 URL，或用 -f 指定 URL 列表文件")
+        parser.error("请提供至少一�?URL，或�?-f 指定 URL 列表文件")
 
-    ensure_yt_dlp_updated()
+    outdir = Path(args.out).resolve() if args.out else Path(default_save_dir())
+    outdir.mkdir(parents=True, exist_ok=True)
 
-    total = len(urls)
+    done, failed = load_state(outdir)
+    pending = []
+    skipped_done = skipped_failed = 0
+    for url in urls:
+        if url in done:
+            skipped_done += 1
+            continue
+        if url in failed and not args.retry_failed:
+            skipped_failed += 1
+            print(f"[download] 跳过上次失败�?-retry-failed 可重试）：{url}")
+            continue
+        pending.append(url)
+
+    if not pending:
+        print(f"[download] 没有需要下载的 URL（已完成 {skipped_done}，上次失�?{skipped_failed}�?)
+        return
+
+    print(f"[download] 输出目录: {outdir}")
+    print(f"[download] 待下�?{len(pending)} 个（并发 {args.workers}），"
+          f"已完�?{skipped_done}，上次失败跳�?{skipped_failed}")
+
     results = []
-    for i, url in enumerate(urls, 1):
-        print(f"\n===== [{i}/{total}] {url} =====")
-        try:
-            video_id = download_one(url)
-        except KeyboardInterrupt:
-            print("\n已中断")
-            break
-        except Exception as e:
-            print(f"\n下载失败: {e}")
-            video_id = None
-        results.append((url, video_id))
+    try:
+        for url, ok, path in _iter_downloads(pending, outdir, max(1, args.workers)):
+            results.append((url, ok, path))
+            if ok:
+                mark_done(outdir, done, failed, url)
+                if not args.no_db:
+                    _write_db(url, path)
+            else:
+                mark_failed(outdir, done, failed, url)
+                print(f"[download] 失败: {url} �?{path[:200]}")
+    except KeyboardInterrupt:
+        save_state(outdir, done, failed)
+        print(f"\n[download] 已中断：成功 {len([r for r in results if r[1]])}�?
+              f"失败 {len([r for r in results if not r[1]])}；重跑同一命令继续 �?{outdir}")
+        sys.exit(130)
 
-    if total > 1:
-        failed = [url for url, vid in results if vid is None]
-        print(f"\n批量完成: 成功 {len(results) - len(failed)}，失败 {len(failed)}，共 {total}")
-        for url in failed:
-            print(f"  失败: {url}")
-        if failed or len(results) < total:
-            sys.exit(1)
-    elif results and results[0][1] is None:
+    ok_count = len([r for r in results if r[1]])
+    fail_count = len([r for r in results if not r[1]])
+    print(f"\n[download] 完成：成�?{ok_count}，失�?{fail_count}�?
+          f"跳过已完�?{skipped_done}，跳过上次失�?{skipped_failed}，共 {len(urls)}")
+    for url, ok, path in results:
+        if not ok:
+            print(f"  失败: {url} �?{path[:120]}")
+    if fail_count or len(results) < len(pending):
         sys.exit(1)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()
