@@ -4,93 +4,28 @@ YouTube/B站视频下载、字幕处理与 B 站上传工具。
 
 ## 快速开始
 
-### 统一入口
-
 ```bash
-python run.py <command> [args]
+uv sync                          # 安装依赖
+cp .env.example .env             # 填写配置
+python run.py web --port 5003    # 启动 Web 服务
+python run.py download <url> [url...]   # 下载一个或多个视频/图片
+python run.py upload <video_id>  # 上传 B 站
 ```
 
-### 常用命令
-
-| 命令 | 说明 | 示例 |
-|------|------|------|
-| `web` | 启动 Web 服务 | `python run.py web --port 5003` |
-| `download` | 批量下载视频/图片 | `python run.py download <url> [url...]` |
-| `upload` | 上传视频到 B 站 | `python run.py upload <video_id>` |
-| `refs` | 抓取视频参考信息 | `python run.py refs <url>` |
-| `subtitle` | 字幕处理 | `python run.py subtitle ...` |
-| `seasons` | B 站合集管理 | `python run.py seasons ...` |
-
-### 下载示例
-
-```bash
-# 单个视频
-python run.py download https://www.youtube.com/watch?v=xxx
-
-# 批量下载（文件列表）
-python run.py download -f urls.txt
-
-# 并发下载
-python run.py download --workers 3 url1 url2 url3
-
-# 断点续跑（自动跳过已完成）
-python run.py download -f urls.txt
-
-# 重试失败的 URL
-python run.py download --retry-failed -f urls.txt
-```
-
-## 目录结构
-
-```
-y2b/
-├── run.py              # 统一入口
-├── cli/                # 命令行工具
-│   ├── download.py     # 批量下载编排
-│   ├── download_one.py # 单条下载（子进程调用）
-│   ├── upload.py       # B 站上传
-│   ├── refs.py         # 参考信息抓取
-│   ├── subtitle.py     # 字幕处理
-│   ├── seasons.py      # 合集管理
-│   └── core/           # CLI 专用工具
-│       ├── url_kind.py # URL 平台识别
-│       ├── state.py    # 批量状态文件
-│       ├── video.py    # yt-dlp 视频下载
-│       └── image.py    # 图片下载
-├── src/                # Web 应用 + 核心逻辑
-│   ├── app.py          # Flask 应用工厂
-│   ├── controllers/    # 路由处理
-│   └── utils/          # 业务工具
-├── config/             # 配置文件
-├── static/             # 静态资源
-└── tests/              # 测试
-```
+CLI 命令：`web` `download` `upload` `refs` `subtitle` `seasons`，详见 `python run.py --help` 或各 `cli/*.py -h`。
 
 ## 配置
 
-- `config/_bili_cookie.json` — B 站登录 cookie（SESSDATA, bili_jct, buvid3）
-- `config/youtube_cookies.txt` — YouTube cookies（Netscape 格式）
-- `config/_upload.json` — 上传配置（合集等）
+复制 `.env.example` 为 `.env`（代理、cookie 同步、上传合集、Web 登录、LLM 翻译），复制 `config/*.example` 为对应文件（B 站/YouTube cookie、术语表）。详见 `config/README.md`。
 
-## 依赖
+cookie 过期时运行 `python sync_bili_cookies.py --login` 或 `python sync_youtube_cookies.py --login` 重新同步。
 
-- Python 3.10+
-- yt-dlp（自动更新）
-- bilibili-api-python
-- Flask
-- httpx
+## LLM 翻译（可选）
+
+`.env` 中配置 `LLM_*` 后，字幕处理支持术语提取、上下文翻译、校对、标题翻译，翻译模式 sentence/paragraph 可选。
 
 ## 常见问题
 
-### B 站上传 403
-
-程序启动时会自动预检 B 站 cookie，上传前也会快速验证。若失效，更新 `config/_bili_cookie.json`。
-
-### YouTube bot 检查
-
-程序会自动尝试刷新 `config/youtube_cookies.txt`。若仍失败，手动导出新 cookie 覆盖该文件。
-
-### 下载断点续传
-
-- 视频：`.part` 文件自动续传
-- 批量任务：`.download_done.json` 记录状态，重跑自动跳过
+- **B 站上传 403**：`python cli/check_bili.py` 验证 cookie，失效则重新 `--login` 同步。
+- **YouTube bot 检查**：程序自动刷新 cookies，失败则 `sync_youtube_cookies.py --login`。
+- **断点续跑**：重跑 `download` 自动跳过已完成，记录在 `.download_done.json`。
