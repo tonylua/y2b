@@ -1,0 +1,9 @@
+{
+  "_comment": "B站 cookie 示例。复制为 config/bili_cookie.json 并填写实际值，或运行 python sync_bili_cookies.py --login 自动生成。真实文件已被 .gitignore 忽略。",
+  "_fields": "uid=B站用户ID; SESSDATA=登录会话凭证; bili_jct=CSRF token; buvid3=浏览器指纹; user_name=用户名(可选)",
+  "uid": "",
+  "SESSDATA": "",
+  "bili_jct": "",
+  "buvid3": "",
+  "user_name": ""
+}
