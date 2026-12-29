@@ -52,7 +52,7 @@ def do_upload(video_id):
                 if ensure_bili_cookies(force=True):
                     # 刷新成功，重新加载 session 中的 cookie 并重试
                     from utils.account import AccountUtil
-                    _bili = AccountUtil(config_path=join_root_path("config/_bili_cookie.json"))
+                    _bili = AccountUtil(config_path=join_root_path("config/bili_cookie.json"))
                     _new_cookies = _bili.verify_cookie()
                     session['SESSDATA'] = _new_cookies['SESSDATA']
                     session['bili_jct'] = _new_cookies['bili_jct']
@@ -65,7 +65,7 @@ def do_upload(video_id):
                     _pre2 = _r2.json()
                     if _pre2.get("code") != 0:
                         msg = (f"B 站 cookie 已失效或无权限（code={_pre2.get('code')} "
-                               f"{_pre2.get('message')}），请更新 config/_bili_cookie.json")
+                               f"{_pre2.get('message')}），请更新 config/bili_cookie.json")
                         download_progress.set_error(video_id, msg)
                         db.update_video(video_id, status=VideoStatus.ERROR)
                         return False, msg

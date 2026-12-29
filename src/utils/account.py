@@ -15,18 +15,18 @@ from ._exception import CookieException, ExceptionEnum
 from .config import get_config, get_bili_config
 
 YOUTUBE_PROXY = get_config('youtube_proxy', 'socks5://127.0.0.1:10808')
-_COOKIE_SYNC_STATE = join_root_path('config/.youtube_cookie_sync')
+_COOKIE_SYNC_STATE = join_root_path('config/.youtube_cookie_sync_state')
 _COOKIE_SYNC_SCRIPT = join_root_path('sync_youtube_cookies.py')
 _COOKIE_SYNC_INTERVAL = get_config('cookie_sync_interval', 600)
 _cookie_sync_lock = threading.Lock()
-_BILI_COOKIE_SYNC_STATE = join_root_path('config/.bili_cookie_sync')
+_BILI_COOKIE_SYNC_STATE = join_root_path('config/.bili_cookie_sync_state')
 _BILI_COOKIE_SYNC_SCRIPT = join_root_path('sync_bili_cookies.py')
 _BILI_COOKIE_SYNC_INTERVAL = get_config('bili_cookie_sync_interval', 600)
 _bili_cookie_sync_lock = threading.Lock()
 
 
 def ensure_bili_cookies(force: bool = False, timeout: int = 90) -> bool:
-    """按需用持久化浏览器 profile 刷新 config/_bili_cookie.json。
+    """按需用持久化浏览器 profile 刷新 config/bili_cookie.json。
 
     - 默认按 Y2B_BILI_COOKIE_SYNC_INTERVAL 秒节流
     - 设置环境变量 Y2B_BILI_COOKIE_AUTO_SYNC=0 可关闭自动同步
@@ -156,7 +156,7 @@ def load_app_accounts() -> List[Dict[str, Any]]:
         return [{'username': app_config['username'], 'password': app_config['password']}]
     
     # 回退到 JSON 文件
-    with open(join_root_path('config/_app_accounts.json'), 'r') as file:
+    with open(join_root_path('config/app_accounts.json'), 'r') as file:
         accounts_data = json.load(file)
     return accounts_data['users']
 

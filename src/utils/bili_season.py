@@ -13,7 +13,7 @@ bilibili-api-python 17.4.2（截至 2026-06 的最新版）的 VideoMeta 不支�
 （2026-02 合并，线上验证过）。
 
 用法：上传完成后调用 `add_to_season_from_config()`，目标合集由
-`config/_upload.json` 指定（season_id 或 season_title，二选一）：
+`config/upload.json` 指定（season_id 或 season_title，二选一）：
 
     {
       "_comment": "上传后自动加入合集（可选）。season_id 与 season_title 二选一，优先 season_id",
@@ -207,7 +207,7 @@ def load_upload_config() -> Dict[str, Any]:
         pass
     
     # 回退到 JSON 文件
-    path = join_root_path('config/_upload.json')
+    path = join_root_path('config/upload.json')
     try:
         with open(path, 'r', encoding='utf-8') as f:
             return json.load(f)
@@ -221,7 +221,7 @@ def load_upload_config() -> Dict[str, Any]:
 def add_to_season_from_config(cookies: Dict[str, str],
                               aid: Optional[int], bvid: Optional[str],
                               title: str) -> Tuple[bool, str]:
-    """按 config/_upload.json 的配置把刚上传的视频加入合集。
+    """按 config/upload.json 的配置把刚上传的视频加入合集。
 
     未配置合集返回 (False, '')，调用方据此保持安静；
     其余情况返回 (是否成功, 人话消息)，任何异常都不抛出。

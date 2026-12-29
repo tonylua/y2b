@@ -1,7 +1,7 @@
 """B 站上传前预检：验证 cookie 有效性与投稿权限，避免下载完才发现 403。
 
 用法：
-    python cli/check_bili.py          # 检查 config/_bili_cookie.json
+    python cli/check_bili.py          # 检查 config/bili_cookie.json
     python cli/check_bili.py --json   # 输出 JSON 供脚本解析
 """
 

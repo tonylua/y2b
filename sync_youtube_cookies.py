@@ -30,7 +30,7 @@ _ROOT = os.path.dirname(os.path.abspath(__file__))
 COOKIE_FILE = os.path.join(_ROOT, 'config', 'youtube_cookies.txt')
 PROFILE_DIR = os.path.join(_ROOT, 'config', '.youtube_browser_profile')
 LOCK_FILE = os.path.join(_ROOT, 'config', '.youtube_cookie_sync.lock')
-SYNC_STATE_FILE = os.path.join(_ROOT, 'config', '.youtube_cookie_sync')
+SYNC_STATE_FILE = os.path.join(_ROOT, 'config', '.youtube_cookie_sync_state')
 DEFAULT_PROXY = 'socks5://127.0.0.1:10808'
 
 # 判断是否已登录 YouTube 的关键 cookie

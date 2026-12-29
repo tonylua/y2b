@@ -1,5 +1,5 @@
-#!/usr/bin/env python3
-"""自动同步 B 站 cookies 到 config/_bili_cookie.json。
+﻿#!/usr/bin/env python3
+"""自动同步 B 站 cookies 到 config/bili_cookie.json。
 
 背景：
   B 站的 SESSDATA / bili_jct 是登录凭证，过期后上传会 403。
@@ -20,10 +20,10 @@ from datetime import datetime
 
 _ROOT = os.path.dirname(os.path.abspath(__file__))
 
-COOKIE_JSON = os.path.join(_ROOT, 'config', '_bili_cookie.json')
+COOKIE_JSON = os.path.join(_ROOT, 'config', 'bili_cookie.json')
 PROFILE_DIR = os.path.join(_ROOT, 'config', '.bili_browser_profile')
 LOCK_FILE = os.path.join(_ROOT, 'config', '.bili_cookie_sync.lock')
-SYNC_STATE_FILE = os.path.join(_ROOT, 'config', '.bili_cookie_sync')
+SYNC_STATE_FILE = os.path.join(_ROOT, 'config', '.bili_cookie_sync_state')
 DEFAULT_PROXY = os.environ.get('Y2B_BILI_PROXY', '')  # B 站通常不需要代理
 
 # B 站登录关键 cookie
@@ -85,7 +85,7 @@ def _get_uid(cookies) -> str:
 
 
 def _write_cookie_json(cookies, path: str) -> bool:
-    """把 Playwright cookies 写成项目使用的 _bili_cookie.json，原子替换。"""
+    """把 Playwright cookies 写成项目使用的 bili_cookie.json，原子替换。"""
     sessdata = _get_cookie_value(cookies, 'SESSDATA')
     bili_jct = _get_cookie_value(cookies, 'bili_jct')
     buvid3 = _get_cookie_value(cookies, 'buvid3')
@@ -128,7 +128,7 @@ def _touch_sync_state():
 
 
 def _load_cookie_json(path: str) -> dict:
-    """读取现有 _bili_cookie.json，用于导入 profile。"""
+    """读取现有 bili_cookie.json，用于导入 profile。"""
     if not os.path.exists(path):
         return {}
     try:
@@ -225,7 +225,7 @@ def sync_from_profile(login: bool = False) -> int:
             try:
                 cookies = ctx.cookies()
                 if not _has_login(cookies):
-                    # 首次使用：把现有 _bili_cookie.json 导入 profile
+                    # 首次使用：把现有 bili_cookie.json 导入 profile
                     existing = _load_cookie_json(COOKIE_JSON)
                     if existing.get('SESSDATA'):
                         print('导入现有 cookie 到浏览器 profile...')

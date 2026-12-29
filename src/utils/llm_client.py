@@ -134,7 +134,7 @@ class LLMConfig:
     def __init__(self, config_path: str = None):
         if config_path is None:
             config_path = os.path.join(
-                os.path.dirname(__file__), '..', '..', 'config', '_llm.json'
+                os.path.dirname(__file__), '..', '..', 'config', 'llm.json'
             )
 
         self.config_path = config_path
@@ -200,7 +200,7 @@ class LLMClient:
     def _init_client(self):
         """初始化 OpenAI 客户端"""
         if not self.config.api_key:
-            raise ValueError("LLM enabled but api_key is empty in config/_llm.json")
+            raise ValueError("LLM enabled but api_key is empty in config/llm.json")
 
         self.client = OpenAI(
             base_url=self.config.base_url,
@@ -281,11 +281,11 @@ class LLMClient:
 
                 # 401认证错误不重试
                 if error_code == 401:
-                    logging.error(f"LLM API 认证失败 (401): API密钥无效或已过期。请检查 config/_llm.json 中的 api_key")
+                    logging.error(f"LLM API 认证失败 (401): API密钥无效或已过期。请检查 config/llm.json 中的 api_key")
                     raise RuntimeError(
                         f"LLM API 认证失败: API密钥无效或已过期。\n"
                         f"请访问 {self.config.base_url.replace('/v1', '')} 获取新的API密钥，\n"
-                        f"然后更新 config/_llm.json 中的 api_key 字段。"
+                        f"然后更新 config/llm.json 中的 api_key 字段。"
                     ) from e
 
                 if attempt < retries - 1:

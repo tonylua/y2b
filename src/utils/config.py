@@ -1,4 +1,4 @@
-"""环境配置加载：优先从 .env 读取，回退到 JSON 配置文件。
+﻿"""环境配置加载：优先从 .env 读取，回退到 JSON 配置文件。
 
 使用方式：
     from utils.config import get_config, get_llm_config, get_upload_config
@@ -142,7 +142,7 @@ def _load_json_config(filename: str) -> Dict[str, Any]:
 
 def _load_llm_config() -> Dict[str, Any]:
     """加载 LLM 配置：.env 优先，JSON 兜底。"""
-    json_config = _load_json_config('_llm.json')
+    json_config = _load_json_config('llm.json')
 
     # .env 覆盖
     enabled = _get_bool('LLM_ENABLED', json_config.get('enabled', False))
@@ -178,7 +178,7 @@ def _load_llm_config() -> Dict[str, Any]:
 
 def _load_upload_config() -> Dict[str, Any]:
     """加载上传配置：.env 优先，JSON 兜底。"""
-    json_config = _load_json_config('_upload.json')
+    json_config = _load_json_config('upload.json')
     return {
         'season_id': _get_int('UPLOAD_SEASON_ID', json_config.get('season_id', 0)),
         'season_title': _get_env('UPLOAD_SEASON_TITLE', json_config.get('season_title', '')),
@@ -187,7 +187,7 @@ def _load_upload_config() -> Dict[str, Any]:
 
 def _load_app_accounts() -> Dict[str, str]:
     """加载应用账户：.env 优先，JSON 兜底。"""
-    json_config = _load_json_config('_app_accounts.json')
+    json_config = _load_json_config('app_accounts.json')
     users = json_config.get('users', [{}])
     first_user = users[0] if users else {}
     return {
@@ -198,7 +198,7 @@ def _load_app_accounts() -> Dict[str, str]:
 
 def _load_bili_config() -> Dict[str, Any]:
     """加载 B 站 cookie：.env 优先，JSON 兜底。"""
-    json_config = _load_json_config('_bili_cookie.json')
+    json_config = _load_json_config('bili_cookie.json')
     return {
         'uid': _get_env('BILI_UID', json_config.get('uid', '')),
         'sessdata': _get_env('BILI_SESSDATA', json_config.get('SESSDATA', '')),

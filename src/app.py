@@ -77,7 +77,7 @@ def create_app():
         import requests
         from utils.account import AccountUtil, ensure_bili_cookies
         from utils.sys import join_root_path
-        bili = AccountUtil(config_path=join_root_path("config/_bili_cookie.json"))
+        bili = AccountUtil(config_path=join_root_path("config/bili_cookie.json"))
         bili_cookies = bili.verify_cookie()
         
         def _check_bili():
@@ -101,7 +101,7 @@ def create_app():
             print("[bili] cookie 失效，尝试自动刷新...")
             if ensure_bili_cookies(force=True):
                 # 刷新成功，重新加载
-                bili = AccountUtil(config_path=join_root_path("config/_bili_cookie.json"))
+                bili = AccountUtil(config_path=join_root_path("config/bili_cookie.json"))
                 bili_cookies = bili.verify_cookie()
                 pre_data = _check_bili()
         

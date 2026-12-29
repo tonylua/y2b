@@ -1,6 +1,6 @@
 """列出当前 B 站账号下的所有合集（新版合集/SEASON）。
 
-用于给 config/_upload.json 填 season_id：
+用于给 config/upload.json 填 season_id：
 
     python cli/seasons.py
 """
@@ -26,7 +26,7 @@ def main():
     print(f"{'season_id':<12} {'section_id':<12} {'视频数':<6} 标题")
     for s in seasons:
         print(f"{s['season_id']:<12} {s['section_id']:<12} {str(s['ep_count']):<6} {s['title']}")
-    print('\n把目标合集的 season_id 填入 config/_upload.json 即可在上传后自动加入该合集。')
+    print('\n把目标合集的 season_id 填入 config/upload.json 即可在上传后自动加入该合集。')
 
 
 if __name__ == '__main__':

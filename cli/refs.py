@@ -244,7 +244,7 @@ def _bili_credential():
     from bilibili_api import Credential
     from utils.sys import join_root_path
 
-    path = join_root_path("config/_bili_cookie.json")
+    path = join_root_path("config/bili_cookie.json")
     if not os.path.exists(path):
         return None
     with open(path, encoding="utf-8") as f:
