@@ -17,7 +17,7 @@ _cli_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _cli_dir)
 sys.path.insert(0, os.path.join(_cli_dir, 'core'))
 
-from url_kind import video_platform, is_probably_image  # noqa: E402
+from url_kind import video_platform  # noqa: E402
 
 
 def _kind(url: str, override: str) -> str:

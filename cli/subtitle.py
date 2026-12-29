@@ -12,7 +12,6 @@ setup_path()
 
 from utils.subtitle import add_subtitle, retryable_download, translate_and_merge
 from utils.db import VideoDB
-from utils.constants import VideoStatus
 
 
 def extract_youtube_id(url_or_id: str) -> str:

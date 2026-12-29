@@ -1,20 +1,48 @@
 import os
+import subprocess
 import traceback
 import asyncio
 import threading
 import time
 from datetime import datetime
-from flask import request, redirect, url_for, render_template, flash, jsonify
+from flask import request, render_template, jsonify
 from yt_dlp import YoutubeDL
 from forms.download import YouTubeDownloadForm
 from utils.stringUtil import clean_reship_url
 from utils.account import AccountUtil, get_youtube_info, base_ydl_opts, ensure_youtube_cookies, is_bot_check_error
-from utils.constants import Route, VideoStatus, DownloadStage
-from utils.sys import join_root_path, clean_temp_files
+from utils.constants import VideoStatus, DownloadStage
+from utils.sys import join_root_path
 from utils.db import VideoDB
 from utils.progress import download_progress
 from utils.logger import structured_logger
 from .upload import do_upload
+
+
+def _webp_thumb_path(video_path: str) -> str:
+    return os.path.splitext(video_path)[0] + '.webp'
+
+
+def _ensure_webp_thumbnail(video_path: str):
+    """保证 <视频名>.webp 存在（list 页 poster 用）。
+
+    yt-dlp 的 outtmpl 带 .tmp，缩略图会被写成 *.tmp.webp，
+    且会被 clean_all_temp_video_files 在下次启动时清掉；
+    文件已存在跳过下载时 yt-dlp 根本不执行，也需要兜底。
+    """
+    thumb = _webp_thumb_path(video_path)
+    if os.path.exists(thumb):
+        return
+    try:
+        result = subprocess.run(
+            ['ffmpeg', '-y', '-ss', '00:00:01', '-i', video_path,
+             '-vframes', '1', '-q:v', '2', thumb],
+            capture_output=True, timeout=60)
+        if result.returncode == 0 and os.path.exists(thumb):
+            print(f"已生成封面: {thumb}")
+        else:
+            print(f"ffmpeg 生成封面失败: {result.stderr.decode('utf-8', 'ignore')[-300:]}")
+    except Exception as e:
+        print(f"生成封面失败（不影响主流程）: {e}")
 
 
 async def run_yt_dlp(session, url, video_id, ydl_opts, final_save_path, temp_save_path):
@@ -30,6 +58,7 @@ async def run_yt_dlp(session, url, video_id, ydl_opts, final_save_path, temp_sav
         download_progress.update_stage(video_id, DownloadStage.DOWNLOADING_VIDEO, 50, '使用已存在的视频文件')
         file_size = os.path.getsize(final_save_path)
         structured_logger.log_download_complete(video_id, 0, file_size)
+        _ensure_webp_thumbnail(final_save_path)
     else:
         # attach a progress hook so we can update UI with percent during download
         def _ydl_progress_hook(d):
@@ -74,6 +103,17 @@ async def run_yt_dlp(session, url, video_id, ydl_opts, final_save_path, temp_sav
                 if os.path.exists(temp_save_path):
                     os.rename(temp_save_path, final_save_path)
                     print(f"文件已重命名: {temp_save_path} -> {final_save_path}")
+                    # yt-dlp 把缩略图写成 <outtmpl去扩展名>.webp（即 .tmp.webp），
+                    # 视频重命名后同步改名，否则 list 页 poster 永远 404，
+                    # 且 .tmp.webp 会被启动清理逻辑删掉
+                    temp_thumb = _webp_thumb_path(temp_save_path)
+                    final_thumb = _webp_thumb_path(final_save_path)
+                    if os.path.exists(temp_thumb) and not os.path.exists(final_thumb):
+                        try:
+                            os.rename(temp_thumb, final_thumb)
+                        except OSError:
+                            pass
+                    _ensure_webp_thumbnail(final_save_path)
                     download_progress.update_stage(video_id, DownloadStage.DOWNLOADING_VIDEO, 50, '视频下载完成')
 
                     # 记录下载完成
@@ -88,8 +128,9 @@ async def run_yt_dlp(session, url, video_id, ydl_opts, final_save_path, temp_sav
                 raise e
 
     download_progress.update_stage(video_id, DownloadStage.PREPARING_UPLOAD, 50, '准备上传')
-    result = await do_upload(session, video_id)
-    return True, result
+    # do_upload 返回 (success, error)；必须原样透传，
+    # 否则上传/字幕失败也会被上层当成成功，前端显示 100%
+    return await do_upload(session, video_id)
 
 
 async def yt_dlp_worker(session, url, video_id, ydl_opts, final_save_path, temp_save_path):
@@ -159,7 +200,6 @@ def download_controller(session, url):
         def background_task():
             video_id = None
             temp_save_path = None
-            task_start_time = time.time()
             try:
                 download_progress.update_stage(temp_id, DownloadStage.FETCHING_INFO, 5, '正在获取视频信息...')
                 info = get_youtube_info(video_url)

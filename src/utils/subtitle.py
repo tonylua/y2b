@@ -122,7 +122,7 @@ def _maybe_translate_title(title: str, actual_subtitle_type: str) -> str:
 
 
 def _llm_enabled() -> bool:
-    """config/llm.json 里是否配好了可用的 LLM。"""
+    """.env 里是否配好了可用的 LLM。"""
     try:
         cfg = LLMConfig()
         return bool(cfg.enabled and cfg.api_key)
@@ -407,7 +407,7 @@ def add_subtitle(
                 # Load LLM config and client
                 llm_config = LLMConfig()
                 if not llm_config.enabled:
-                    raise RuntimeError("双语字幕需要 LLM 翻译，但 LLM 翻译未启用。请编辑 config/llm.json 启用 LLM 或选择其他字幕选项")
+                    raise RuntimeError("双语字幕需要 LLM 翻译，但 LLM 翻译未启用。请在 .env 中设置 LLM_ENABLED=true 并填写 LLM_API_KEY，或选择其他字幕选项")
 
                 llm_client = LLMClient(llm_config)
                 glossary = _load_glossary()
@@ -967,8 +967,8 @@ def translate_and_merge(
     llm_config = LLMConfig()
     if not llm_config.enabled:
         raise RuntimeError(
-            "LLM 翻译未启用。请编辑 config/llm.json，设置 enabled=true 并填写 api_key。\n"
-            "参考文档：LLM_INTEGRATION.md"
+            "LLM 翻译未启用。请在 .env 中设置 LLM_ENABLED=true 并填写 LLM_API_KEY。\n"
+            "参考模板：.env.example"
         )
 
     # 加载术语表

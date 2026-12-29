@@ -20,6 +20,7 @@ class TermManager:
 
     def set_pending_terms(self, video_id: str, terms: Dict[str, str]):
         """设置待确认术语并等待用户确认"""
+        video_id = str(video_id)
         pending_file = self._get_pending_file(video_id)
         with open(pending_file, 'w', encoding='utf-8') as f:
             json.dump(terms, f, ensure_ascii=False, indent=2)
@@ -43,6 +44,7 @@ class TermManager:
 
     def get_pending_terms(self, video_id: str) -> Optional[Dict[str, str]]:
         """获取待确认术语（供前端调用）"""
+        video_id = str(video_id)
         pending_file = self._get_pending_file(video_id)
         if not os.path.exists(pending_file):
             return None
@@ -52,6 +54,7 @@ class TermManager:
 
     def confirm_terms(self, video_id: str, accepted_terms: Dict[str, str]):
         """提交确认结果（供前端调用）"""
+        video_id = str(video_id)
         self.confirmed_results[video_id] = accepted_terms
 
         # 唤醒等待的后台线程
@@ -61,6 +64,7 @@ class TermManager:
 
     def has_pending(self, video_id: str) -> bool:
         """检查是否有待确认术语"""
+        video_id = str(video_id)
         return os.path.exists(self._get_pending_file(video_id))
 
 # 全局单例

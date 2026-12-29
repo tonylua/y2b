@@ -1,4 +1,4 @@
-from flask import Flask, render_template
+from flask import render_template
 from utils.db import VideoDB
 from utils.constants import VideoStatus
 

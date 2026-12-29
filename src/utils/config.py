@@ -1,4 +1,4 @@
-﻿"""环境配置加载：优先从 .env 读取，回退到 JSON 配置文件。
+"""环境配置加载：优先从 .env 读取，回退到 JSON 配置文件。
 
 使用方式：
     from utils.config import get_config, get_llm_config, get_upload_config

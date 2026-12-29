@@ -1,10 +1,10 @@
-"""批量素材下载：URL 收集、去重、状态文件、并发调度、数据库写入�?
-用法�?    python cli/download.py <url> [<url>...]           # 命令�?URL
-    python cli/download.py -f urls.txt                # 每行一�?URL�? 注释
+"""批量素材下载：URL 收集、去重、状态文件、并发调度、数据库写入。
+用法??    python cli/download.py <url> [<url>...]           # 命令??URL
+    python cli/download.py -f urls.txt                # 每行一??URL?? 注释
     python cli/download.py --out DIR ...              # 指定输出目录
-    python cli/download.py --workers 3 ...            # 并发数（默认 1�?    python cli/download.py --retry-failed ...         # 重试上次失败�?URL
-    python cli/download.py --no-db ...                # 不写数据�?
-断点续跑�?outdir>/.download_done.json 记录 done/failed�?Ctrl+C 中断时保存状态，下次重跑继续�?"""
+    python cli/download.py --workers 3 ...            # 并发数（默认 1??    python cli/download.py --retry-failed ...         # 重试上次失败??URL
+    python cli/download.py --no-db ...                # 不写数据??
+断点续跑??outdir>/.download_done.json 记录 done/failed。Ctrl+C 中断时保存状态，下次重跑继续。"""
 
 import argparse
 import json
@@ -13,7 +13,6 @@ import queue
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 
 _cli_dir = os.path.dirname(os.path.abspath(__file__))
@@ -60,7 +59,7 @@ def _kill_proc(proc: subprocess.Popen):
 
 
 def _download_one_subprocess(url: str, outdir: Path) -> tuple[bool, str]:
-    """子进程调 download_one.py，逐行转发输出，返�?(success, path_or_error)�?""
+    """子进程调 download_one.py，逐行转发输出，返??(success, path_or_error)。"""
     kind = "video" if is_video(url) else "image"
     timeout = _VIDEO_TIMEOUT if kind == "video" else _IMAGE_TIMEOUT
     cmd = [sys.executable, str(_DOWNLOAD_ONE), url, str(outdir.resolve())]
@@ -105,7 +104,7 @@ def _download_one_subprocess(url: str, outdir: Path) -> tuple[bool, str]:
             except Exception:
                 pass
     if timed_out.is_set():
-        return False, f"超时（{timeout // 60}min�?
+        return False, f"超时（{timeout // 60}min??"
     if rc in _INTERRUPT_RETURNCODES:
         raise KeyboardInterrupt
     if last_line:
@@ -120,7 +119,7 @@ def _download_one_subprocess(url: str, outdir: Path) -> tuple[bool, str]:
 
 
 def _write_db(url: str, path: str, user: str = "cli") -> int | None:
-    """视频下载成功后写入数据库；图片不写�?""
+    """视频下载成功后写入数据库；图片不写。"""
     if not is_video(url):
         return None
     try:
@@ -142,15 +141,15 @@ def _write_db(url: str, path: str, user: str = "cli") -> int | None:
                 save_path=path, save_srt="", title=sanitize_title(title),
                 subtitle_lang="")
             db.update_video(video_id, status=VideoStatus.DOWNLOADED)
-        print(f"[download] 数据库记�?video_id={video_id}")
+        print(f"[download] 数据库记??video_id={video_id}")
         return video_id
     except Exception as e:
-        print(f"[download] 写数据库失败（文件已下载�? {e}")
+        print(f"[download] 写数据库失败（文件已下载?? {e}")
         return None
 
 
 def _iter_downloads(urls: list[str], outdir: Path, workers: int):
-    """并发下载，按完成顺序产出 (url, success, path)�?""
+    """并发下载，按完成顺序产出 (url, success, path)。"""
     q: queue.Queue = queue.Queue()
 
     def work(url: str):
@@ -158,7 +157,7 @@ def _iter_downloads(urls: list[str], outdir: Path, workers: int):
             ok, path = _download_one_subprocess(url, outdir)
             q.put((url, ok, path))
         except Exception as e:
-            print(f"[download] 下载异常：{url}（{type(e).__name__}: {e}�?)
+            print(f"[download] 下载异常：{url}（{type(e).__name__}: {e}）")
             q.put((url, False, str(e)[:300]))
 
     def spawn(url: str):
@@ -195,15 +194,15 @@ def read_url_file(path: str) -> list[str]:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="批量下载素材（YouTube/B站视�?+ 图片�?)
+    parser = argparse.ArgumentParser(description="批量下载素材（YouTube/B站视频 + 图片）")
     parser.add_argument("urls", nargs="*", help="一个或多个 URL")
-    parser.add_argument("-f", "--file", help="URL 列表文件，每行一个，# 开头的行会被忽�?)
-    parser.add_argument("--out", help="输出目录（默�?static/video/YYYYMMDD�?)
+    parser.add_argument("-f", "--file", help="URL 列表文件，每行一个，# 开头的行会被忽略")
+    parser.add_argument("--out", help="输出目录（默认 static/video/YYYYMMDD）")
     parser.add_argument("--workers", type=int, default=1,
                         help="并发下载数（默认 1；YouTube 并发太高易被限速）")
     parser.add_argument("--retry-failed", action="store_true",
-                        help="重试上次失败�?URL（默认失败会被跳过）")
-    parser.add_argument("--no-db", action="store_true", help="不写数据�?)
+                        help="重试上次失败??URL（默认失败会被跳过）")
+    parser.add_argument("--no-db", action="store_true", help="不写数据库")
     args = parser.parse_args()
 
     urls = list(args.urls)
@@ -215,7 +214,7 @@ def main():
 
     urls = list(dict.fromkeys(u.strip() for u in urls if u.strip()))
     if not urls:
-        parser.error("请提供至少一�?URL，或�?-f 指定 URL 列表文件")
+        parser.error("请提供至少一??URL，或??-f 指定 URL 列表文件")
 
     outdir = Path(args.out).resolve() if args.out else Path(default_save_dir())
     outdir.mkdir(parents=True, exist_ok=True)
@@ -229,17 +228,17 @@ def main():
             continue
         if url in failed and not args.retry_failed:
             skipped_failed += 1
-            print(f"[download] 跳过上次失败�?-retry-failed 可重试）：{url}")
+            print(f"[download] 跳过上次失败??-retry-failed 可重试）：{url}")
             continue
         pending.append(url)
 
     if not pending:
-        print(f"[download] 没有需要下载的 URL（已完成 {skipped_done}，上次失�?{skipped_failed}�?)
+        print(f"[download] 没有需要下载的 URL（已完成 {skipped_done}，上次失败 {skipped_failed}）")
         return
 
     print(f"[download] 输出目录: {outdir}")
-    print(f"[download] 待下�?{len(pending)} 个（并发 {args.workers}），"
-          f"已完�?{skipped_done}，上次失败跳�?{skipped_failed}")
+    print(f"[download] 待下??{len(pending)} 个（并发 {args.workers}），"
+          f"已完??{skipped_done}，上次失败跳??{skipped_failed}")
 
     results = []
     try:
@@ -251,20 +250,20 @@ def main():
                     _write_db(url, path)
             else:
                 mark_failed(outdir, done, failed, url)
-                print(f"[download] 失败: {url} �?{path[:200]}")
+                print(f"[download] 失败: {url} ??{path[:200]}")
     except KeyboardInterrupt:
         save_state(outdir, done, failed)
-        print(f"\n[download] 已中断：成功 {len([r for r in results if r[1]])}�?
-              f"失败 {len([r for r in results if not r[1]])}；重跑同一命令继续 �?{outdir}")
+        print(f"\n[download] 已中断：成功 {len([r for r in results if r[1]])}，"
+              f"失败 {len([r for r in results if not r[1]])}；重跑同一命令继续 → {outdir}")
         sys.exit(130)
 
     ok_count = len([r for r in results if r[1]])
     fail_count = len([r for r in results if not r[1]])
-    print(f"\n[download] 完成：成�?{ok_count}，失�?{fail_count}�?
-          f"跳过已完�?{skipped_done}，跳过上次失�?{skipped_failed}，共 {len(urls)}")
+    print(f"\n[download] 完成：成功 {ok_count}，失败 {fail_count}，"
+          f"跳过已完成 {skipped_done}，跳过上次失败 {skipped_failed}，共 {len(urls)}")
     for url, ok, path in results:
         if not ok:
-            print(f"  失败: {url} �?{path[:120]}")
+            print(f"  失败: {url} → {path[:120]}")
     if fail_count or len(results) < len(pending):
         sys.exit(1)
 

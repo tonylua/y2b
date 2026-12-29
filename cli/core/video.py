@@ -1,10 +1,11 @@
-"""yt-dlp 视频下载：YouTube / B站，支持断点续传、bot check 重试、cookie 刷新�?""
+"""yt-dlp 视频下载：YouTube / B站，支持断点续传、bot check 重试、cookie 刷新。"""
 
 import sys
 import time
 from pathlib import Path
 
-# 确保 src �?path 中（本模块可能被 cli/ 脚本或子进程调用�?_ROOT = Path(__file__).resolve().parent.parent.parent
+# 确保 src 在 path 中（本模块可能被 cli/ 脚本或子进程调用）
+_ROOT = Path(__file__).resolve().parent.parent.parent
 _SRC = _ROOT / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
@@ -12,7 +13,7 @@ if str(_SRC) not in sys.path:
 from yt_dlp import YoutubeDL  # noqa: E402
 
 from utils.account import base_ydl_opts, is_bot_check_error, ensure_youtube_cookies  # noqa: E402
-from url_kind import video_platform  # noqa: E402  (cli/core/platform.py)
+from url_kind import video_platform  # noqa: E402  (cli/core/url_kind.py)
 
 
 def _fmt_size(n: float) -> str:
@@ -38,14 +39,14 @@ def _make_progress_hook():
             eta_s = f"{int(eta) // 60}:{int(eta) % 60:02d}" if eta is not None else "--:--"
             print(f"[video] {pct} {_fmt_size(downloaded)} {speed_s} ETA {eta_s}", flush=True)
         elif status == "finished":
-            print("[video] 下载完成，正在合并�?, flush=True)
+            print("[video] 下载完成，正在合并...", flush=True)
             last[0] = 0.0
 
     return hook
 
 
 def _build_opts(url: str, outdir: Path) -> dict:
-    """根据平台构建 yt-dlp opts。B站去�?YouTube 专用�?proxy/cookie�?""
+    """根据平台构建 yt-dlp opts。B站去 proxy/cookie，YouTube 专用 proxy/cookie。"""
     plat = video_platform(url)
     is_bili = plat == "bilibili"
 
@@ -76,7 +77,7 @@ def _build_opts(url: str, outdir: Path) -> dict:
 
 
 def download_video(url: str, outdir: Path) -> str:
-    """下载视频�?outdir，返回落盘文件路径。失败抛异常�?""
+    """下载视频到 outdir，返回落盘文件路径。失败抛异常。"""
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
 
@@ -87,8 +88,9 @@ def download_video(url: str, outdir: Path) -> str:
         with YoutubeDL(opts) as ydl:
             ydl.download([url])
     except Exception as e:
-        # YouTube bot check：刷�?cookie 后重试一�?        if video_platform(url) == "youtube" and is_bot_check_error(e):
-            print("[video] YouTube 触发 bot 检查，刷新 cookie 重试�?, flush=True)
+        # YouTube bot check：刷新 cookie 后重试一次
+        if video_platform(url) == "youtube" and is_bot_check_error(e):
+            print("[video] YouTube 触发 bot 检查，刷新 cookie 重试...", flush=True)
             if ensure_youtube_cookies(force=True):
                 opts = _build_opts(url, outdir)
                 with YoutubeDL(opts) as ydl_retry:

@@ -1,4 +1,3 @@
-from flask import Flask
 from flask_wtf import FlaskForm
 from wtforms import RadioField, StringField, IntegerField, SelectField, TextAreaField, SubmitField
 from wtforms.validators import DataRequired, URL

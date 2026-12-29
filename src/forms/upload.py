@@ -1,6 +1,5 @@
-from flask import Flask
 from flask_wtf import FlaskForm
-from wtforms import HiddenField, StringField, IntegerField, TextAreaField, FileField, SelectMultipleField
+from wtforms import HiddenField, StringField, IntegerField, TextAreaField, FileField
 from wtforms.validators import DataRequired
 
 class BilibiliUploadForm(FlaskForm):

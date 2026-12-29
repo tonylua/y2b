@@ -1,6 +1,6 @@
-from flask import Flask, request, redirect, url_for, render_template, flash
+from flask import request, redirect, url_for, render_template, flash
 from utils.account import load_app_accounts
-from utils.sys import clear_video_directory, join_root_path
+from utils.sys import join_root_path
 
 def login_controller(session):
     if request.method == 'POST':

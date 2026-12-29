@@ -1,4 +1,4 @@
-from flask import Flask, jsonify
+from flask import jsonify
 import yt_dlp
 from utils.account import base_ydl_opts
 

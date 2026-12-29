@@ -9,7 +9,6 @@
 import json
 import re
 import logging
-import os
 import time
 from typing import Optional, Dict, Any
 
@@ -130,34 +129,14 @@ def parse_json_response(text: str) -> Dict[str, Any]:
 
 
 class LLMConfig:
-    """LLM 配置加载"""
-    def __init__(self, config_path: str = None):
-        if config_path is None:
-            config_path = os.path.join(
-                os.path.dirname(__file__), '..', '..', 'config', 'llm.json'
-            )
-
-        self.config_path = config_path
+    """LLM 配置加载（统一来自 .env）"""
+    def __init__(self):
         self.config = self._load_config()
 
     def _load_config(self) -> Dict[str, Any]:
-        """加载配置：优先 .env / 统一配置，回退到 JSON 文件。"""
-        try:
-            from .config import get_llm_config
-            env_config = get_llm_config()
-            # 如果 .env 中有配置（enabled 或 api_key 非空），使用 .env 配置
-            if env_config.get('enabled') or env_config.get('api_key'):
-                return env_config
-        except Exception:
-            pass
-        
-        # 回退到 JSON 文件
-        try:
-            with open(self.config_path, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except Exception as e:
-            logging.warning(f"Failed to load LLM config from {self.config_path}: {e}")
-            return {"enabled": False}
+        """加载配置：来自 .env（经 utils.config 统一读取）。"""
+        from .config import get_llm_config
+        return get_llm_config()
 
     @property
     def enabled(self) -> bool:
@@ -200,7 +179,7 @@ class LLMClient:
     def _init_client(self):
         """初始化 OpenAI 客户端"""
         if not self.config.api_key:
-            raise ValueError("LLM enabled but api_key is empty in config/llm.json")
+            raise ValueError("LLM 已启用但 LLM_API_KEY 为空，请在 .env 中填写 LLM_API_KEY")
 
         self.client = OpenAI(
             base_url=self.config.base_url,
@@ -281,11 +260,11 @@ class LLMClient:
 
                 # 401认证错误不重试
                 if error_code == 401:
-                    logging.error(f"LLM API 认证失败 (401): API密钥无效或已过期。请检查 config/llm.json 中的 api_key")
+                    logging.error("LLM API 认证失败 (401): API密钥无效或已过期。请检查 .env 中的 LLM_API_KEY")
                     raise RuntimeError(
                         f"LLM API 认证失败: API密钥无效或已过期。\n"
                         f"请访问 {self.config.base_url.replace('/v1', '')} 获取新的API密钥，\n"
-                        f"然后更新 config/llm.json 中的 api_key 字段。"
+                        f"然后更新 .env 中的 LLM_API_KEY。"
                     ) from e
 
                 if attempt < retries - 1:
